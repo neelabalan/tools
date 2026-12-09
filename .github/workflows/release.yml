@@ -33,7 +33,7 @@ jobs:
           echo "tool=$TOOL" >> $GITHUB_OUTPUT
 
       - name: Build target
-        run: uv run python build.py --skip-tests --tool ${{ steps.extract.outputs.tool }} --target ${{ matrix.target }} --output-dir dist
+        run: uv run --script build.py --skip-tests --tool ${{ steps.extract.outputs.tool }} --target ${{ matrix.target }} --output-dir dist
 
       - uses: actions/upload-artifact@v4
         with:
