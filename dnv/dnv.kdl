@@ -462,7 +462,7 @@ package "cleanup" {
 
 profile "workstation" distro="alma" arch="x86_64" user="blue" {
     volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
-    tools "python" "node" "rust" "go" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
+    tools "python" "node" "rust" "go" "sdkman" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
         "kubectl" "ipython" "ranger" "ssh" "docker" "dotfiles" "pi"
 }
 
