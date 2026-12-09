@@ -91,6 +91,20 @@ package "node" version="22" {
     }
 }
 
+package "bun" version="1.4.3" {
+    env "PATH" "$HOME/.bun/bin:$PATH"
+    install {
+        run "curl -fsSL https://bun.sh/install | bash -s \"bun-v$version\""
+    }
+}
+
+package "pi" version="1.7.0" {
+    requires "bun"
+    install {
+        run "bun add -g --ignore-scripts @earendil-works/pi-coding-agent@$version"
+    }
+}
+
 package "rust" {
     env "PATH" "$PATH:$HOME/.cargo/bin"
     install {
@@ -437,7 +451,7 @@ package "cleanup" {
 profile "workstation" distro="alma" arch="x86_64" user="blue" {
     volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
     tools "python" "node" "rust" "go" "sdkman" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
-        "kubectl" "ipython" "ranger" "ssh" "docker" "dotfiles"
+        "kubectl" "ipython" "ranger" "ssh" "docker" "dotfiles" "pi"
 }
 
 profile "workstation-arm" distro="alma" arch="aarch64" user="blue" {
@@ -457,4 +471,3 @@ profile "python-minimal-arm" distro="alma" arch="aarch64" user="blue" {
     volume source="~/code" target="/home/blue/code" mode="rw"
     tools "python" "fzf" "ripgrep" "ipython" "dotfiles"
 }
-
