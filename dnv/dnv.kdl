@@ -54,10 +54,10 @@ distro "alma-minimal" {
 //   script "name"  distro script (clean)
 //   run "cmd"      shell command; $version, $arch (from the arch map) and $profile are filled in
 
-package "ranger" {
+package "ranger" version="1.9.4" {
     requires "python"
     install {
-        run "uv tool install ranger-fm"
+        run "uv tool install ranger-fm==$version"
     }
 }
 
@@ -126,10 +126,10 @@ package "pnpm" version="9.15.9" {
     }
 }
 
-package "ipython" {
+package "ipython" version="9.19.1" {
     requires "python"
     install {
-        run "uv tool install --python 3.13 ipython"
+        run "uv tool install --python 3.13 ipython==$version"
     }
 }
 
