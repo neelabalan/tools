@@ -150,7 +150,7 @@ impl State {
         let state_file_path = expand_home(Self::STATE_FILE_PATH);
         if state_file_path.exists() {
             std::fs::remove_file(state_file_path)?;
-        } 
+        }
         Ok(())
     }
 }
@@ -415,32 +415,86 @@ fn create_backup(files: &Vec<String>, target_dir: &str) -> Result<PathBuf, Strin
         fs::File::create(&zip_path)
             .map_err(|e| format!("failed to create zip file {:?}: {}", zip_path, e))?,
     );
-    let options = zip::write::FileOptions::<()>::default();
+    let options = zip::write::SimpleFileOptions::default();
+    let mut paths_to_remove = Vec::new();
 
     for file in files {
         let source = PathBuf::from(file);
 
-        if source.exists() {
-            let content = fs::read(&source)
-                .map_err(|e| format!("failed to read file {:?}: {}", source, e))?;
-
-            zip.start_file(file, options)
-                .map_err(|e| format!("failed to add file to zip: {}", e))?;
-            zip.write_all(&content)
-                .map_err(|e| format!("failed to write to zip: {}", e))?;
-            info!("backed up to zip: {}", file);
-
-            fs::remove_file(file)
-                .map_err(|e| format!("failed to remove file from {:?}: {}", file, e))?;
-        } else {
-            debug!("skipping backup for non-existent file: {:?}", source);
+        match fs::symlink_metadata(&source) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                debug!("skipping backup for non-existent file: {:?}", source);
+                continue;
+            }
+            Err(e) => return Err(format!("failed to inspect {:?}: {}", source, e)),
         }
+
+        add_path_to_zip(&mut zip, &source, file, options)?;
+        info!("backed up to zip: {}", file);
+        paths_to_remove.push(source);
     }
+
     zip.finish()
         .map_err(|e| format!("failed to finalize zip: {}", e))?;
 
+    for source in paths_to_remove {
+        let metadata = fs::symlink_metadata(&source)
+            .map_err(|e| format!("failed to inspect {:?}: {}", source, e))?;
+        let remove_result = if metadata.file_type().is_dir() {
+            fs::remove_dir_all(&source)
+        } else {
+            // remove_file also removes symlinks, including symlinks to directories.
+            fs::remove_file(&source)
+        };
+        remove_result.map_err(|e| format!("failed to remove {:?}: {}", source, e))?;
+    }
+
     info!("backup created at {:?}", backup_path);
     Ok(zip_path)
+}
+
+fn add_path_to_zip(
+    zip: &mut zip::ZipWriter<fs::File>,
+    path: &PathBuf,
+    archive_name: &str,
+    options: zip::write::SimpleFileOptions,
+) -> Result<(), String> {
+    let metadata =
+        fs::symlink_metadata(path).map_err(|e| format!("failed to inspect {:?}: {}", path, e))?;
+
+    if metadata.file_type().is_symlink() {
+        let target =
+            fs::read_link(path).map_err(|e| format!("failed to read symlink {:?}: {}", path, e))?;
+        zip.add_symlink(archive_name, target.to_string_lossy(), options)
+            .map_err(|e| format!("failed to add symlink to zip: {}", e))?;
+    } else if metadata.is_dir() {
+        let directory_name = format!("{}/", archive_name.trim_end_matches('/'));
+        zip.add_directory(&directory_name, options)
+            .map_err(|e| format!("failed to add directory to zip: {}", e))?;
+
+        let entries = fs::read_dir(path)
+            .map_err(|e| format!("failed to read directory {:?}: {}", path, e))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("failed to read directory entry: {}", e))?;
+            let child_path = entry.path();
+            let child_name = format!(
+                "{}/{}",
+                archive_name.trim_end_matches('/'),
+                entry.file_name().to_string_lossy()
+            );
+            add_path_to_zip(zip, &child_path, &child_name, options)?;
+        }
+    } else {
+        let content =
+            fs::read(path).map_err(|e| format!("failed to read file {:?}: {}", path, e))?;
+        zip.start_file(archive_name, options)
+            .map_err(|e| format!("failed to add file to zip: {}", e))?;
+        zip.write_all(&content)
+            .map_err(|e| format!("failed to write to zip: {}", e))?;
+    }
+
+    Ok(())
 }
 
 fn setup(profile: String) -> Result<(), String> {
