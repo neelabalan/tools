@@ -65,7 +65,7 @@ class ContainerEngine:
 
 @dataclasses.dataclass
 class Tool:
-    setup: list[tuple[str, str, str]] = dataclasses.field(default_factory=list)
+    setup: list[str] = dataclasses.field(default_factory=list)
     depends_on: list[str] = dataclasses.field(default_factory=list)
     env: list[dict[str, str]] = dataclasses.field(default_factory=list)
     copy: list[dict[str, str]] = dataclasses.field(default_factory=list)
@@ -78,7 +78,7 @@ class ToolSpec:
     arch_map: dict[str, str]
     env: list[dict[str, str]]
     copy: list[dict[str, str]]
-    install: list[tuple[str, str, str]]
+    install: list[tuple[str, str]]
 
 
 @dataclasses.dataclass
@@ -152,7 +152,7 @@ def _load_tool(node: kdl.Node) -> ToolSpec:
         env=[{env.args[0]: env.args[1]} for env in _children(node, 'env')],
         copy=[{'source': c.args[0], 'destination': c.args[1]} for c in _children(node, 'copy')],
         install=[
-            (step.name, step.args[0], str(step.props.get('with-args', '')))
+            (step.name, step.args[0])
             for block in _children(node, 'install')
             for step in block.nodes
         ],
@@ -173,32 +173,9 @@ def _load_profile(node: kdl.Node) -> dict[str, typing.Any]:
                 profile['working_directory'] = child.args[0]
             case 'tools':
                 profile.setdefault('tools', []).extend(child.args)
-            case 'run-args':
-                profile.setdefault('run_args', []).extend(str(arg) for arg in child.args)
-                for engine_args in child.nodes:
-                    if engine_args.name not in {'docker', 'podman'}:
-                        raise ValueError(f'unknown run-args engine: {engine_args.name}')
-                    profile.setdefault('engine_run_args', {}).setdefault(engine_args.name, []).extend(
-                        str(arg) for arg in engine_args.args
-                    )
-            case 'build-args':
-                profile.setdefault('build_args', []).extend(str(arg) for arg in child.args)
-                for engine_args in child.nodes:
-                    if engine_args.name not in {'docker', 'podman'}:
-                        raise ValueError(f'unknown build-args engine: {engine_args.name}')
-                    profile.setdefault('engine_build_args', {}).setdefault(engine_args.name, []).extend(
-                        str(arg) for arg in engine_args.args
-                    )
             case _:
                 raise ValueError(f'unknown profile field: {child.name}')
     return profile
-
-
-def _profile_engine_args(profile: dict[str, typing.Any], kind: str, engine: str) -> list[str]:
-    return [
-        *profile.get(kind, []),
-        *profile.get(f'engine_{kind}', {}).get(engine, []),
-    ]
 
 
 def load_config(path: pathlib.Path) -> Config:
@@ -362,8 +339,8 @@ class DevEnvironmentConfig:
         all_tools: dict[str, Tool] = {
             name: Tool(
                 setup=[
-                    (kind, self._resolve_step(pkg, spec, kind, value, effective_arch), with_args)
-                    for kind, value, with_args in spec.install
+                    self._resolve_step(pkg, spec, kind, value, effective_arch)
+                    for kind, value in spec.install
                 ],
                 depends_on=spec.depends_on,
                 env=spec.env,
@@ -385,8 +362,6 @@ class DevEnvironmentConfig:
 
     def _resolve_step(self, pkg: DistroConfig, spec: ToolSpec, kind: str, value: str, effective_arch: str) -> str:
         match kind:
-            case 'comment':
-                return value
             case 'script':
                 if value not in pkg.scripts:
                     raise ValueError(f'distro {pkg.name} has no script: {value}')
@@ -427,9 +402,7 @@ class HostPackageInstaller:
                 )
 
             commands: list[str] = []
-            for kind, value, _ in spec.install:
-                if kind == 'comment':
-                    continue
+            for kind, value in spec.install:
                 if kind == 'script':
                     raise ValueError(
                         f'package {name!r} uses a distro-specific script and cannot be installed '
@@ -551,7 +524,6 @@ class DockerfileBuilder:
     def __init__(self, config: DevEnvironmentConfig) -> None:
         self.config = config
         self.tools = config.conf
-        self.engine = ContainerEngine.engine()
         self.docker_template = self._setup_docker_template()
 
     def _setup_docker_template(self) -> DockerfileTemplate:
@@ -587,28 +559,17 @@ class DockerfileBuilder:
                 buf.write(f'COPY --chown=$USERNAME:$USERNAME {copy_item["destination"]} {copy_item["destination"]}\n')
 
         if tool.setup:
-            for kind, setup_cmd, with_args in tool.setup:
-                if kind == 'comment':
-                    continue
-                docker_args = f'{with_args} ' if self.engine == 'docker' and with_args else ''
-                buf.write(f'RUN {docker_args}{normalize_indent_after_first_line(setup_cmd)}\n')
+            for setup_cmd in tool.setup:
+                buf.write(f'RUN {normalize_indent_after_first_line(setup_cmd)}\n')
             buf.write('\n')
 
         return buf.getvalue()
 
     def build(self) -> str:
-        comments = [
-            comment.rstrip()
-            for tool in self.tools.values()
-            for kind, comment, _ in tool.setup
-            if kind == 'comment'
-        ]
         stages = []
         for name, tool in self.tools.items():
             stages.append(self.build_tool_stage(name, tool))
         dockerfile = self.docker_template.substitute(tool_stages='\n'.join(stages))
-        if comments:
-            return '\n\n'.join(comments) + '\n\n' + dockerfile
         return dockerfile
 
 
@@ -650,13 +611,11 @@ class ImageBuilder:
         dockerfile_path: pathlib.Path,
         arch: str | None = None,
         copies: list[dict[str, str]] | None = None,
-        build_args: list[str] | None = None,
     ) -> None:
         self.name = name
         self.dockerfile_path = dockerfile_path
         self.arch = arch
         self.copies = copies or []
-        self.build_args = build_args or []
         self.engine: str | None = None
 
     @staticmethod
@@ -700,7 +659,11 @@ class ImageBuilder:
 
         self.engine = ContainerEngine.engine()
         build_cmd = ContainerEngine.cmd('build')
-        build_cmd.extend(self.build_args)
+        # Podman defaults to OCI, which cannot preserve the Dockerfile SHELL
+        # instruction used by the generated Dockerfile. Use Docker format by
+        # default.
+        if self.engine == 'podman':
+            build_cmd.extend(['--format', 'docker'])
         build_cmd.extend(['-t', self.name, '-f', str(self.dockerfile_path)])
 
         if self.arch:
@@ -708,8 +671,7 @@ class ImageBuilder:
 
         if logger.isEnabledFor(logging.DEBUG):
             build_cmd.append('--progress=plain')
-            if '--no-cache' not in build_cmd:
-                build_cmd.append('--no-cache')
+            build_cmd.append('--no-cache')
 
         build_cmd.append(str(CONTEXT_DIR))
         logger.debug(f'running: {" ".join(build_cmd)}')
@@ -772,14 +734,6 @@ class DevContainerManager:
 
     @staticmethod
     def start(image_name: str, name: str | None, docker_config: dict[str, typing.Any], arch: str | None = None) -> None:
-        run_args = [
-            *docker_config.get('run_args', []),
-            *docker_config.get('engine_run_args', {}).get(ContainerEngine.engine(), []),
-        ]
-        if any(arg == '--rm' or arg.startswith('--rm=') for arg in run_args):
-            logger.error("run-args must not include '--rm'; dnv manages container lifecycle")
-            sys.exit(1)
-
         cmd = ContainerEngine.cmd('run', '-it', '--label', 'devenv=true')
 
         # Add platform flag if cross-platform run is needed
@@ -797,8 +751,6 @@ class DevContainerManager:
             target = volume['target']
             mode = volume.get('mode', 'rw')
             cmd.extend(['-v', f'{source}:{target}:{mode}'])
-
-        cmd.extend(run_args)
 
         cmd.append(image_name)
         cmd.append('bash')
@@ -932,9 +884,6 @@ class CommandHandler:
             dockerfile_path,
             config.host_arch,
             copies=config.copies(),
-            build_args=_profile_engine_args(
-                config.get_profile_data(), 'build_args', ContainerEngine.engine()
-            ),
         )
 
         if self.args.rebuild:
@@ -972,9 +921,6 @@ class CommandHandler:
             dockerfile_path,
             config.host_arch,
             copies=config.copies(),
-            build_args=_profile_engine_args(
-                config.get_profile_data(), 'build_args', ContainerEngine.engine()
-            ),
         )
         if not image_builder.build():
             logger.error('failed to build image')
@@ -1079,7 +1025,7 @@ Commands:
   shell     Open a shell in an existing container
 
 Examples:
-  %(prog)s install eza llama.cpp                      Install packages on this host
+  %(prog)s install eza                                Install packages on this host
   %(prog)s install --dry-run eza                      Preview packages and commands
   %(prog)s spin --profile python-minimal           Start minimal Python environment
   %(prog)s spin --profile workstation --name dev   Start with custom container name

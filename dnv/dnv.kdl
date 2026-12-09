@@ -46,18 +46,6 @@ distro "alma-minimal" {
     }
 }
 
-distro "cuda" {
-    base-image "nvidia/cuda:11.8.0-runtime-ubi8"
-    install "sudo dnf install -y"
-    flags "--skip-broken"
-    update "dnf update -y"
-    packages "curl" "tar" "unzip" "zip" "git" "make" "gcc" "vim" "procps" "iproute" "openssh-server"
-    scripts {
-        clean "dnf clean all"
-        mirror #"echo "fastestmirror=True" >> /etc/dnf/dnf.conf && echo "max_parallel_downloads=10" >> /etc/dnf/dnf.conf"#
-    }
-}
-
 // SECTION: packages  (tools: version, dependencies, arch artifacts, install steps)
 
 // package  tool: version, dependencies, per-arch artifact names, install steps
@@ -65,7 +53,6 @@ distro "cuda" {
 // install steps:
 //   script "name"  distro script (clean)
 //   run "cmd"      shell command; $version, $arch (from the arch map) and $profile are filled in
-//     with-args    optional Dockerfile RUN arguments (ignored by Podman and host installs)
 
 package "ranger" {
     requires "python"
@@ -415,13 +402,6 @@ package "docker" version="28.3.3" {
     }
 }
 
-package "llama.cpp" {
-    install {
-        comment "# syntax=docker/dockerfile:1-labs\n\n"
-        run "curl -LsSf https://llama.app/install.sh | sh" with-args="--device=nvidia.com/gpu=all"
-    }
-}
-
 package "dotsync" version="0.0.4" {
     arch "x86_64" "linux-x86_64"
     arch "aarch64" "linux-aarch64"
@@ -451,9 +431,7 @@ package "cleanup" {
 
 // profiles: named environments built from the distros and packages above
 //
-// profile  distro, arch, user, ports, volumes, tools, run-args, build-args
-//   run-args       generic runtime args or engine-specific docker/podman args
-//   build-args     generic build args or engine-specific docker/podman args
+// profile  distro, arch, user, ports, volumes, tools
 
 profile "just-dotfiles" distro="alma" arch="x86_64" user="blue"
 
@@ -461,20 +439,6 @@ profile "workstation" distro="alma" arch="x86_64" user="blue" {
     volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
     tools "python" "node" "rust" "go" "sdkman" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
         "kubectl" "ipython" "ranger" "ssh" "docker" "dotfiles"
-}
-
-profile "workstation-gpu" distro="alma" arch="x86_64" user="blue" {
-    volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
-    build-args "--no-cache" {
-        docker "--allow" "device=nvidia.com/gpu=all"
-        podman "--device" "nvidia.com/gpu=all"
-    }
-    run-args {
-        docker "--gpus" "all"
-        podman "--device" "nvidia.com/gpu=all" "--security-opt=label=disable"
-    }
-    tools "python" "node" "rust" "go" "sdkman" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
-        "kubectl" "ipython" "ranger" "ssh" "docker" "dotfiles" "llama.cpp"
 }
 
 profile "workstation-arm" distro="alma" arch="aarch64" user="blue" {
@@ -493,12 +457,6 @@ profile "python-minimal-arm" distro="alma" arch="aarch64" user="blue" {
     expose 8000
     volume source="~/code" target="/home/blue/code" mode="rw"
     tools "python" "fzf" "ripgrep" "ipython" "dotfiles"
-}
-
-profile "ml-cuda" distro="cuda" arch="x86_64" user="developer" {
-    working-directory "/home/developer/workspace"
-    volume source="./ml-workspace" target="/home/developer/workspace" mode="rw"
-    tools "python" "starship" "neovim" "dotfiles"
 }
 
 profile "workstation-minimal" distro="alma-minimal" arch="x86_64" user="blue" {
