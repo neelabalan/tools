@@ -99,9 +99,9 @@ package "bun" version="1.4.3" {
 }
 
 package "pi" version="1.7.0" {
-    requires "bun"
+    requires "node" "pnpm"
     install {
-        run "bun add -g --ignore-scripts @earendil-works/pi-coding-agent@$version"
+        run "pnpm add -g --ignore-scripts @earendil-works/pi-coding-agent@$version"
     }
 }
 
@@ -135,6 +135,8 @@ package "sdkman" {
 
 package "pnpm" version="9.15.9" {
     requires "node"
+    env "PNPM_HOME" "$HOME/.local/share/pnpm"
+    env "PATH" "$PNPM_HOME:$PATH"
     install {
         run "curl -fsSL https://get.pnpm.io/install.sh | env PNPM_VERSION=$version sh -"
     }
