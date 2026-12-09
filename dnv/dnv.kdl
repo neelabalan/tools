@@ -433,7 +433,6 @@ package "cleanup" {
 //
 // profile  distro, arch, user, ports, volumes, tools
 
-profile "just-dotfiles" distro="alma" arch="x86_64" user="blue"
 
 profile "workstation" distro="alma" arch="x86_64" user="blue" {
     volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
@@ -459,20 +458,3 @@ profile "python-minimal-arm" distro="alma" arch="aarch64" user="blue" {
     tools "python" "fzf" "ripgrep" "ipython" "dotfiles"
 }
 
-profile "workstation-minimal" distro="alma-minimal" arch="x86_64" user="blue" {
-    volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
-    tools "python" "rust" "go" "neovim" "starship" "fzf" "ripgrep" "eza" "ipython" "ranger" "ssh" \
-        "dotfiles"
-}
-
-profile "ws-deb" distro="debian" arch="x86_64" user="blue" {
-    volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
-    tools "python" "node" "rust" "go" "sdkman" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
-        "kubectl" "ipython" "ranger" "ssh" "docker" "dotfiles"
-}
-
-profile "ws-deb-arm" distro="debian" arch="aarch64" user="blue" {
-    volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
-    tools "python" "node" "rust" "go" "sdkman" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
-        "kubectl" "ipython" "ranger" "ssh" "docker" "dotfiles"
-}
