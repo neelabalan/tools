@@ -105,6 +105,13 @@ package "pi" version="1.7.0" {
     }
 }
 
+package "opencode" version="2.5.1" {
+    requires "node" "pnpm"
+    install {
+        run "pnpm install -g @opencode/cli@$version"
+    }
+}
+
 package "rust" {
     env "PATH" "$PATH:$HOME/.cargo/bin"
     install {
@@ -443,7 +450,7 @@ package "dotfiles" {
     install {
         run "curl -fsSL https://raw.githubusercontent.com/neelabalan/dotfiles/refs/heads/master/dotsync.json -o $HOME/dotsync.json"
         run "dotsync init --config $HOME/dotsync.json"
-        run "dotsync setup --profile $profile"
+        run "dotsync setup --profile workstation"
     }
 }
 
@@ -457,14 +464,25 @@ package "cleanup" {
 
 // profiles: named environments built from the distros and packages above
 //
-// profile  distro, arch, user, ports, volumes, tools
+// profile   distro, arch, user, ports, volumes, tools
+// run_args  extra args appended verbatim to the container engine run command;
+//           repeatable and applied in order, e.g.
+//               run_args "--device" "/dev/kvm"
 
 
 profile "workstation" distro="alma" arch="x86_64" user="blue" {
     volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
     tools "python" "node" "rust" "go" "sdkman" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
-        "kubectl" "ipython" "ranger" "ssh" "docker" "dotfiles" "pi"
+        "kubectl" "ipython" "ranger" "ssh" "docker" "dotfiles" "pi" "opencode"
 }
+
+profile "agents" distro="alma" arch="x86_64" user="blue" {
+    volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
+    tools "python" "node" "rust" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
+        "ranger" "ssh" "dotfiles" "pi" "opencode"
+}
+
+
 
 profile "workstation-arm" distro="alma" arch="aarch64" user="blue" {
     volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"

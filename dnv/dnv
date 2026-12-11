@@ -171,6 +171,8 @@ def _load_profile(node: kdl.Node) -> dict[str, typing.Any]:
                 profile.setdefault('volumes', []).append(dict(child.props))
             case 'working-directory':
                 profile['working_directory'] = child.args[0]
+            case 'run_args' | 'run-arg':
+                profile.setdefault('run_args', []).extend(str(arg) for arg in child.args)
             case 'tools':
                 profile.setdefault('tools', []).extend(child.args)
             case _:
@@ -750,6 +752,10 @@ class DevContainerManager:
             target = volume['target']
             mode = volume.get('mode', 'rw')
             cmd.extend(['-v', f'{source}:{target}:{mode}'])
+
+        # extra engine args declared by the profile, passed through verbatim
+        for arg in docker_config.get('run_args', []):
+            cmd.append(arg)
 
         cmd.append(image_name)
         cmd.append('bash')
