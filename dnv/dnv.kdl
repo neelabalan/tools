@@ -108,7 +108,7 @@ package "pi" version="1.7.0" {
 package "opencode" version="2.5.1" {
     requires "node" "pnpm"
     install {
-        run "pnpm install -g @opencode/cli@$version"
+        run "pnpm add -g --allow-build=@opencode/cli @opencode/cli@$version"
     }
 }
 
@@ -465,9 +465,9 @@ package "cleanup" {
 // profiles: named environments built from the distros and packages above
 //
 // profile   distro, arch, user, ports, volumes, tools
-// run_args  extra args appended verbatim to the container engine run command;
-//           repeatable and applied in order, e.g.
-//               run_args "--device" "/dev/kvm"
+// run_args  extra args appended to the container engine run command; repeatable,
+//           applied in order. Space-separated string on one line, e.g.
+//               run_args "--device /dev/kvm --privileged"
 
 
 profile "workstation" distro="alma" arch="x86_64" user="blue" {
@@ -477,6 +477,7 @@ profile "workstation" distro="alma" arch="x86_64" user="blue" {
 }
 
 profile "agents" distro="alma" arch="x86_64" user="blue" {
+    run_args "--network ai-net"
     volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
     tools "python" "node" "rust" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
         "ranger" "ssh" "dotfiles" "pi" "opencode"

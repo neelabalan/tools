@@ -171,8 +171,16 @@ def _load_profile(node: kdl.Node) -> dict[str, typing.Any]:
                 profile.setdefault('volumes', []).append(dict(child.props))
             case 'working-directory':
                 profile['working_directory'] = child.args[0]
-            case 'run_args' | 'run-arg':
-                profile.setdefault('run_args', []).extend(str(arg) for arg in child.args)
+            case 'run_args':
+                # one line per group of extra engine args, space-separated:
+                #   run_args "--device /dev/kvm --privileged"
+                if child.props:
+                    raise ValueError('run_args takes string arguments, not props')
+                tokens: list[str] = []
+                for arg in child.args:
+                    tokens.extend(shlex.split(str(arg)))
+                if tokens:
+                    profile.setdefault('run_args', []).extend(tokens)
             case 'tools':
                 profile.setdefault('tools', []).extend(child.args)
             case _:
