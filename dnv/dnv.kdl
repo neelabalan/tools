@@ -24,7 +24,7 @@ distro "debian" {
 }
 
 distro "alma" {
-    base-image "almalinux:9"
+    base-image "almalinux:10.3"
     install "sudo dnf install -y"
     flags "--skip-broken"
     update "dnf update -y"
@@ -108,7 +108,7 @@ package "pi" version="1.7.0" {
 package "rust" {
     env "PATH" "$PATH:$HOME/.cargo/bin"
     install {
-        run "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | bash -s -- -y --no-modify-path"
+        run "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | bash -s -- --no-modify-path --profile minimal -c rustfmt -c clippy -y"
     }
 }
 
@@ -133,10 +133,10 @@ package "sdkman" {
     }
 }
 
-package "pnpm" version="9.15.9" {
+package "pnpm" version="12.27.0" {
     requires "node"
     env "PNPM_HOME" "$HOME/.local/share/pnpm"
-    env "PATH" "$PNPM_HOME:$PATH"
+    env "PATH" "$PNPM_HOME/bin/:$PATH"
     install {
         run "curl -fsSL https://get.pnpm.io/install.sh | env PNPM_VERSION=$version sh -"
     }
