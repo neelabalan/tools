@@ -215,14 +215,14 @@ package "eza" version="0.23.5" {
     arch "darwin-aarch64" "darwin-aarch64"
     install {
         run #"""
-            if [[ "$arch" == "darwin-aarch64" ]]; then
-                cargo install eza --version $version --locked
-            else
-                asset="eza_$arch.tar.gz"
+            if [[ "$arch" == "darwin-aarch64" ]]; then \
+                cargo install eza --version $version --locked; \
+            else \
+                asset="eza_$arch.tar.gz"; \
                 curl -fsSLo "$asset" "https://github.com/eza-community/eza/releases/download/v$version/$asset" && \
                 tar -xzf "$asset" && \
                 install -m 755 eza "$HOME/.local/bin/eza" && \
-                rm -f "$asset" eza
+                rm -f "$asset" eza; \
             fi
             """#
     }
