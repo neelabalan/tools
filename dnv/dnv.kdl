@@ -172,9 +172,9 @@ package "neovim" version="0.11.0" {
     }
 }
 
-package "starship" {
+package "starship" version="1.27.0" {
     install {
-        run "curl -sS https://starship.rs/install.sh | sh -s -- -y && mkdir -p $HOME/.config"
+        run "curl -sS https://starship.rs/install.sh | sh -s -- -y --version v$version && mkdir -p $HOME/.config"
     }
 }
 
