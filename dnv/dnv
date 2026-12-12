@@ -282,7 +282,7 @@ class DockerfileTemplate(string.Template):
     delimiter = '<$>'
 
 
-_CONFIG_DIR = pathlib.Path(__file__).resolve().parent
+_CONFIG_DIR = pathlib.Path.home() / '.config'
 
 
 class DevEnvironmentConfig:
@@ -1049,7 +1049,7 @@ Examples:
   %(prog)s rm mycontainer                          Remove a container
   %(prog)s rm container1 container2 --volumes      Remove containers and volumes
 
-Use --config to point at a different config file (default: dnv.kdl next to this script)
+Use --config to point at a different config file (default: ~/.config/dnv.kdl)
 
 Environment:
   DEBUG=1            Enable debug logging with file output to ~/.cache/dnv/logs/
@@ -1061,7 +1061,7 @@ Environment:
         '--config',
         type=pathlib.Path,
         default=_CONFIG_DIR / 'dnv.kdl',
-        help='config file with distros, packages and profiles (default: dnv.kdl next to this script)',
+        help='config file with distros, packages and profiles (default: ~/.config/dnv.kdl)',
     )
     subparsers = parser.add_subparsers(dest='command', help='available commands')
 
