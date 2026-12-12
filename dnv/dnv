@@ -171,6 +171,16 @@ def _load_profile(node: kdl.Node) -> dict[str, typing.Any]:
                 profile.setdefault('volumes', []).append(dict(child.props))
             case 'working-directory':
                 profile['working_directory'] = child.args[0]
+            case 'run_args':
+                # one line per group of extra engine args, space-separated:
+                #   run_args "--device /dev/kvm --privileged"
+                if child.props:
+                    raise ValueError('run_args takes string arguments, not props')
+                tokens: list[str] = []
+                for arg in child.args:
+                    tokens.extend(shlex.split(str(arg)))
+                if tokens:
+                    profile.setdefault('run_args', []).extend(tokens)
             case 'tools':
                 profile.setdefault('tools', []).extend(child.args)
             case _:
@@ -671,7 +681,6 @@ class ImageBuilder:
 
         if logger.isEnabledFor(logging.DEBUG):
             build_cmd.append('--progress=plain')
-            build_cmd.append('--no-cache')
 
         build_cmd.append(str(CONTEXT_DIR))
         logger.debug(f'running: {" ".join(build_cmd)}')
@@ -751,6 +760,10 @@ class DevContainerManager:
             target = volume['target']
             mode = volume.get('mode', 'rw')
             cmd.extend(['-v', f'{source}:{target}:{mode}'])
+
+        # extra engine args declared by the profile, passed through verbatim
+        for arg in docker_config.get('run_args', []):
+            cmd.append(arg)
 
         cmd.append(image_name)
         cmd.append('bash')
