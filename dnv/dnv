@@ -181,8 +181,8 @@ def _load_profile(node: kdl.Node) -> dict[str, typing.Any]:
                     tokens.extend(shlex.split(str(arg)))
                 if tokens:
                     profile.setdefault('run_args', []).extend(tokens)
-            case 'tools':
-                profile.setdefault('tools', []).extend(child.args)
+            case 'packages':
+                profile.setdefault('packages', []).extend(child.args)
             case _:
                 raise ValueError(f'unknown profile field: {child.name}')
     return profile
@@ -361,8 +361,8 @@ class DevEnvironmentConfig:
 
         if self.profile and self.profile in self.PROFILES:
             profile_data = self.PROFILES[self.profile]
-            tools_to_include = profile_data.get('tools', [])
-            resolved_order = resolve_dependencies(all_tools, tools_to_include)
+            packages_to_include = profile_data.get('packages', [])
+            resolved_order = resolve_dependencies(all_tools, packages_to_include)
             return {name: all_tools[name] for name in resolved_order}
 
         return all_tools
@@ -1124,9 +1124,9 @@ Environment:
                     print(f'  distro: {distro} ({base_image})')
                 else:
                     print(f'  distro: {distro} (invalid)')
-            if 'tools' in profile_data:
-                tools = profile_data['tools']
-                print(f'  tools: {", ".join(tools)}')
+            if 'packages' in profile_data:
+                packages = profile_data['packages']
+                print(f'  packages: {", ".join(packages)}')
             print()
         return
 

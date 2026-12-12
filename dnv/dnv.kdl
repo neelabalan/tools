@@ -464,7 +464,7 @@ package "cleanup" {
 
 // profiles: named environments built from the distros and packages above
 //
-// profile   distro, arch, user, ports, volumes, tools
+// profile   distro, arch, user, ports, volumes, packages
 // run_args  extra args appended to the container engine run command; repeatable,
 //           applied in order. Space-separated string on one line, e.g.
 //               run_args "--device /dev/kvm --privileged"
@@ -472,14 +472,14 @@ package "cleanup" {
 
 profile "workstation" distro="alma" arch="x86_64" user="blue" {
     volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
-    tools "python" "node" "rust" "go" "sdkman" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
+    packages "python" "node" "rust" "go" "sdkman" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
         "kubectl" "ipython" "ranger" "ssh" "docker" "dotfiles" "pi" "opencode"
 }
 
 profile "agents" distro="alma" arch="x86_64" user="blue" {
     run_args "--network ai-net"
     volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
-    tools "python" "node" "rust" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
+    packages "python" "node" "rust" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
         "ranger" "ssh" "dotfiles" "pi" "opencode"
 }
 
@@ -487,18 +487,18 @@ profile "agents" distro="alma" arch="x86_64" user="blue" {
 
 profile "workstation-arm" distro="alma" arch="aarch64" user="blue" {
     volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
-    tools "python" "node" "rust" "go" "sdkman" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
+    packages "python" "node" "rust" "go" "sdkman" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
         "kubectl" "ipython" "ranger" "ssh" "docker" "dotfiles"
 }
 
 profile "python-minimal" distro="alma" arch="x86_64" user="blue" {
     expose 8000
     volume source="~/code" target="/home/blue/code" mode="rw"
-    tools "python" "fzf" "ripgrep" "ipython" "dotfiles"
+    packages "python" "fzf" "ripgrep" "ipython" "dotfiles"
 }
 
 profile "python-minimal-arm" distro="alma" arch="aarch64" user="blue" {
     expose 8000
     volume source="~/code" target="/home/blue/code" mode="rw"
-    tools "python" "fzf" "ripgrep" "ipython" "dotfiles"
+    packages "python" "fzf" "ripgrep" "ipython" "dotfiles"
 }
