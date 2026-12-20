@@ -1110,6 +1110,12 @@ Environment:
     shell_parser.add_argument('--shell', default='/bin/bash', help='shell to use')
 
     args = parser.parse_args()
+
+    if not args.config.is_file():
+        logger.error(f'config file not found: {args.config}')
+        logger.error('create one, or use --config to point at an existing config file')
+        sys.exit(1)
+
     DevEnvironmentConfig.load(args.config)
 
     if args.command is None:
