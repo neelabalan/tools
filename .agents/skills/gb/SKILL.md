@@ -36,7 +36,8 @@ summary footer (for humans). **Agents should use `--json`.**
 - `--json`: print a JSON array instead of the table.
 - `--fetch`: run `git fetch` first so ahead/behind counts are accurate.
   Without it, ahead/behind reflects the last fetch (may be stale). Slower,
-  uses the network.
+  uses the network. If a repo's fetch fails, it is labeled `fetch-failed` and
+  its sync state is hidden; stale tracking info is never reported as truth.
 - `--dirty` / `--out-of-sync`: filter the **table** to repos with uncommitted
   changes / repos ahead or behind upstream. **These do not apply to `--json`**
   (it prints all repos); filter the JSON yourself.
@@ -56,20 +57,25 @@ omitted when zero/empty, so a clean repo is minimal:
 
 Fields: `name`, `path`, `label` always; `branch` when non-empty; `ahead`,
 `behind`, `staged`, `unstaged`, `untracked`, `conflicts`, `stashes` only when
-> 0; `error` when non-empty. `has_upstream` is never emitted — a repo has no
-upstream iff `label` contains `no-upstream`.
+> 0; `error` and `fetch_error` when non-empty. `has_upstream` is never emitted
+: a repo has no upstream iff `label` contains `no-upstream`. When `--fetch`
+fails for a repo, `ahead`/`behind` are omitted (stale) and `fetch_error`
+carries the reason.
 
 #### Labels
 
 `label` is a comma-joined list, in this order: `dirty`, then the sync state
-(`diverged` | `ahead` | `behind`), then `no-upstream`. Tokens:
+(`diverged` | `ahead` | `behind`, or `fetch-failed`), then `no-upstream`. Tokens:
 
-- `clean` — no changes, in sync with upstream, has an upstream.
-- `dirty` — has uncommitted changes (staged, unstaged, untracked, or conflicts).
-- `ahead` / `behind` — ahead of / behind upstream.
-- `diverged` — both ahead and behind upstream.
-- `no-upstream` — the current branch has no upstream branch.
-- `error` — the repo could not be read; this is the **only** token present.
+- `clean`: no changes, in sync with upstream, has an upstream.
+- `dirty`: has uncommitted changes (staged, unstaged, untracked, or conflicts).
+- `ahead` / `behind`: ahead of / behind upstream.
+- `diverged`: both ahead and behind upstream.
+- `fetch-failed`: `--fetch` could not reach the remote, so the sync state is
+  unknown; no `ahead`/`behind`/`diverged` token is reported (stale data is not
+  claimed). Only appears with `--fetch`.
+- `no-upstream`: the current branch has no upstream branch.
+- `error`: the repo could not be read; this is the **only** token present.
 
 A repo with no upstream and uncommitted changes is `dirty,no-upstream`.
 
@@ -82,7 +88,7 @@ gb stale [paths...] [--depth N] [--days N] [--workers N]
 Lists repos whose last commit is at least `--days` old (default `90`), sorted
 most-idle first. Read-only.
 
-- Output: one line per stale repo — `<name>  <N>d idle  last commit <date>  <path>`.
+- Output: one line per stale repo: `<name>  <N>d idle  last commit <date>  <path>`.
 - If none match: `no repos idle for <N>+ days`.
 
 ### stats
@@ -109,8 +115,8 @@ Fast-forward pulls every clean repo. Uses `git pull --ff-only` (never merges or
 rebases) and **skips** repos that are dirty, have no upstream, or have a status
 error.
 
-- Output: one line per repo — `pulled: <name>`, `skipped (<reason>): <name>`,
-  or `failed: <name>: <error>` — then a `pulled: N, skipped: N, failed: N`
+- Output: one line per repo (`pulled: <name>`, `skipped (<reason>): <name>`,
+  or `failed: <name>: <error>`), then a `pulled: N, skipped: N, failed: N`
   summary.
 - Exits 0 even if some repos fail; check the `failed:` lines.
 
@@ -169,7 +175,7 @@ gb login [host] [--forge github|gitlab] [--with-token]
 Saves an access token for a git host (default `github.com`) to
 `~/.config/gb/credentials.json`.
 
-- `--with-token`: read the token from **stdin** (non-interactive — use this as
+- `--with-token`: read the token from **stdin** (non-interactive; use this as
   an agent), e.g. `gb login --with-token < token.txt`.
 - Without `--with-token`, it prompts on the terminal (interactive). **Agents
   should not run bare `login`.**
@@ -186,15 +192,16 @@ was none.
 
 ## Exit codes
 
-- `0` success. This includes "no results" cases (`stale`/`prune` finding
-  nothing) and runs where some individual repos failed (`pull`/`clone` report
-  per-repo `failed:` lines but still exit 0).
-- `1` no git repositories found; path is not a git repository (`stats`);
-  unknown host; or missing required input (no account in `clone` target, empty
-  token, `fetch` destination exists / not found).
+- `0` success: everything succeeded, or nothing to do (`stale`/`prune` finding
+  nothing, `pull` skipping all repos).
+- `1` something failed: no git repositories found; path is not a git repository
+  (`stats`); unknown host; missing required input (no account in `clone` target,
+  empty token, `fetch` destination exists / not found); or `clone`/`pull`/`prune`
+  where at least one repo failed (the per-repo `failed:` lines are printed first).
 
-Per-repository errors generally do **not** fail the whole command; they appear
-in the output (`status` uses `label: "error"` + an `error` field).
+`status` is the exception: per-repo problems (an unreadable repo, a failed
+`--fetch`) do **not** fail the command; they show in the output (`error` /
+`fetch-failed` labels, `error` / `fetch_error` fields) and it still exits 0.
 
 ## Rules for agents
 
@@ -208,6 +215,8 @@ in the output (`status` uses `label: "error"` + an `error` field).
 - Read-only and always safe: `status`, `stale`, `stats`.
 - `pull` and `prune` mutate state but are guarded: `pull` is ff-only and skips
   dirty repos; `prune` is a dry run unless you pass `--apply`.
+- Check exit codes: `clone`/`pull`/`prune` exit 1 if any repo failed. `status`
+  exits 0 even when individual repos have errors; inspect the labels/fields.
 - `clone` and `fetch` hit the network and write to disk; public repos need no
   login.
 - For `login`, always use `--with-token` (stdin) to stay non-interactive; never
