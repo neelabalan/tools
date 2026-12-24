@@ -195,7 +195,8 @@ class PythonHandler(LanguageHandler):
         test_path = None
         if self.entry.test_template:
             test_path = self.test_path_for(path)
-            test_path.write_text(self.entry.test_template)
+            if not test_path.exists():
+                test_path.write_text(self.entry.test_template)
         return NewResult(path=path, test_path=test_path)
 
     def run(self, path: pathlib.Path) -> subprocess.CompletedProcess:
@@ -281,7 +282,8 @@ class NodeHandlerBase(LanguageHandler, abc.ABC):
         test_path = None
         if self.entry.test_template:
             test_path = self.test_path_for(path)
-            test_path.write_text(self.entry.test_template)
+            if not test_path.exists():
+                test_path.write_text(self.entry.test_template)
         return NewResult(path=path, test_path=test_path)
 
     def run(self, path: pathlib.Path) -> subprocess.CompletedProcess:
@@ -434,7 +436,8 @@ class GoHandler(LanguageHandler):
         test_path = None
         if self.entry.test_template:
             test_path = self.test_path_for(path)
-            test_path.write_text(self.entry.test_template)
+            if not test_path.exists():
+                test_path.write_text(self.entry.test_template)
         return NewResult(path=path, test_path=test_path)
 
     def run(self, path: pathlib.Path) -> subprocess.CompletedProcess:
