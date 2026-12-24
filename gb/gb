@@ -261,9 +261,21 @@ def print_summary(statuses: list[RepoStatus]) -> None:
 
 
 def print_json(statuses: list[RepoStatus]) -> None:
-    rows = [
-        dataclasses.asdict(s) | {'name': s.path.name, 'path': str(s.path), 'label': status_label(s)} for s in statuses
-    ]
+    # Compact, agent-friendly: only non-zero counts and non-empty strings are emitted.
+    # has_upstream is omitted on purpose; the label already carries it ('no-upstream').
+    rows = []
+    for s in statuses:
+        row: dict[str, object] = {'name': s.path.name, 'path': str(s.path)}
+        if s.branch:
+            row['branch'] = s.branch
+        row['label'] = status_label(s)
+        for field in ('ahead', 'behind', 'staged', 'unstaged', 'untracked', 'conflicts', 'stashes'):
+            value = getattr(s, field)
+            if value:
+                row[field] = value
+        if s.error:
+            row['error'] = s.error
+        rows.append(row)
     print(json.dumps(rows, indent=2))
 
 
