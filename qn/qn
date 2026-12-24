@@ -126,7 +126,7 @@ def _import_plugin(plugin_file: pathlib.Path) -> types.ModuleType:
 def load_plugins() -> list[dict]:
     """
     discover plugins: every plugin is a single .py file in .qn/plugins/ exposing `register(parser)`
-    and `run(ctx)`. files starting with "_" are shared helper modules, not plugins.
+    and `run(ctx) -> int`. files starting with "_" are shared helper modules, not plugins.
 
     qn imports each plugin in-process just to call register() and build its real argparse tree
     (plugins stay stdlib-only at import time, so this is cheap and safe). The actual work always

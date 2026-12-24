@@ -8,7 +8,7 @@ class Plugin:
     def __init__(self, ctx: dict):
         self.ctx = ctx
 
-    def run(self) -> None:
+    def run(self) -> int:
         notes_dir = pathlib.Path(self.ctx['notes_dir'])
         markdown_files = list(notes_dir.rglob('*.md'))
         all_tags = set()
@@ -23,18 +23,19 @@ class Plugin:
             print('\n'.join(sorted(all_tags, key=str.lower)))
         else:
             print('no tags found.')
+        return 0
 
 
 def register(parser) -> None:
     pass
 
 
-def run(ctx: dict) -> None:
-    Plugin(ctx).run()
+def run(ctx: dict) -> int:
+    return Plugin(ctx).run()
 
 
 if __name__ == '__main__':
     import json
     import sys
 
-    run(json.load(sys.stdin))
+    sys.exit(run(json.load(sys.stdin)))

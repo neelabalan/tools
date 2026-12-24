@@ -9,7 +9,6 @@ import pathlib
 import re
 import socketserver
 import sqlite3
-import sys
 import threading
 import typing
 import urllib.error
@@ -321,7 +320,7 @@ class LinkManager:
         print(f'{len(tag_counts)} unique tags')
         print('\ncatalog complete')
 
-    def catalog(self) -> None:
+    def catalog(self) -> int:
         print('scanning notes...')
 
         try:
@@ -329,9 +328,10 @@ class LinkManager:
         except ValueError as e:
             print(f'\nerror: {e}')
             print('no changes were made to the database')
-            sys.exit(1)
+            return 1
 
         self._update_database(all_tagged_urls, regular_urls)
+        return 0
 
     def audit(self) -> None:
         with sqlite3.connect(self.db_path) as conn:
@@ -466,17 +466,19 @@ class Plugin:
 
         self.manager = LinkManager(pathlib.Path(ctx['notes_dir']), max_workers)
 
-    def run(self) -> None:
+    def run(self) -> int:
         config = self.ctx['config']
         cmd = self.ctx['args'].get('url_command')
 
         match cmd:
             case 'catalog':
-                self.manager.catalog()
+                return self.manager.catalog()
             case 'audit':
                 self.manager.audit()
+                return 0
             case 'dupes':
                 self.manager.check_duplicates()
+                return 0
             case 'browse':
                 try:
                     port = int(config.get('port', '8765'))
@@ -484,13 +486,14 @@ class Plugin:
                     port = 8765
                 bind_address = config.get('bind_address', '127.0.0.1')
                 self.manager.browse_urls(port=port, bind_address=bind_address)
+                return 0
             case _:
                 print('usage: qn links {catalog,audit,dupes,browse}')
                 print('  catalog  - scan notes and build/update link index')
                 print('  audit    - check for dead links')
                 print('  dupes    - check for duplicate links')
                 print('  browse   - open web interface to browse URLs')
-                sys.exit(2)
+                return 2
 
 
 def register(parser) -> None:
@@ -501,12 +504,12 @@ def register(parser) -> None:
     sub.add_parser('browse', help='open web interface to browse URLs')
 
 
-def run(ctx: dict) -> None:
-    Plugin(ctx).run()
+def run(ctx: dict) -> int:
+    return Plugin(ctx).run()
 
 
 if __name__ == '__main__':
     import json
     import sys
 
-    run(json.load(sys.stdin))
+    sys.exit(run(json.load(sys.stdin)))

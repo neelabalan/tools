@@ -38,24 +38,25 @@ class Plugin:
     def __init__(self, ctx: dict):
         self.ctx = ctx
 
-    def run(self) -> None:
+    def run(self) -> int:
         args = self.ctx['args']
         command_file = self._command_file()
 
         match args.get('cm_command'):
             case 'new':
-                self._new(command_file, args)
+                return self._new(command_file, args)
             case 'add':
-                self._add(command_file)
+                return self._add(command_file)
             case 'edit':
-                open_in_editor(self.ctx, command_file)
+                return open_in_editor(self.ctx, command_file)
             case 'where':
                 print(command_file)
+                return 0
             case 'pick' | None:
-                self._pick(command_file)
+                return self._pick(command_file)
             case _:
                 print('usage: qn cm {new,add,edit,where,pick}')
-                sys.exit(2)
+                return 2
 
     def _command_file(self) -> pathlib.Path:
         notes_dir = pathlib.Path(self.ctx['notes_dir'])
@@ -120,45 +121,47 @@ class Plugin:
                 entries.append(entry)
         return entries
 
-    def _new(self, command_file: pathlib.Path, args: dict) -> None:
+    def _new(self, command_file: pathlib.Path, args: dict) -> int:
         command_text = args.get('command_text') or _prompt('command: ').strip()
         if not command_text:
             print('no command given, aborting')
-            sys.exit(1)
+            return 1
         tags = args.get('tag') or [t for t in _prompt('tag (comma separated): ').strip().split(',') if t.strip()]
         description = args.get('description', '') or _prompt('description: ').strip()
         self._append_entry(command_file, command_text, tags, description)
+        return 0
 
-    def _add(self, command_file: pathlib.Path) -> None:
+    def _add(self, command_file: pathlib.Path) -> int:
         if shutil.which('fzf') is None:
             print('fzf is required for "add"')
-            sys.exit(1)
+            return 1
 
         history_lines = self._shell_history()
         if not history_lines:
             print('no shell history found')
-            sys.exit(1)
+            return 1
 
         result = subprocess.run(['fzf'], input='\n'.join(history_lines), capture_output=True, text=True)
         command_text = result.stdout.strip()
         if not command_text:
-            return
+            return 0
         tags = [t.strip() for t in _prompt('tag (comma separated): ').strip().split(',') if t.strip()]
         description = _prompt('description: ').strip()
         self._append_entry(command_file, command_text, tags, description)
+        return 0
 
-    def _pick(self, command_file: pathlib.Path) -> None:
+    def _pick(self, command_file: pathlib.Path) -> int:
         if shutil.which('fzf') is None:
             print('fzf is required for "pick"')
-            sys.exit(1)
+            return 1
         if not command_file.exists():
             print(f'no command file at {command_file}')
-            sys.exit(1)
+            return 1
 
         entries = self.parse_commands(command_file.read_text(encoding='utf-8', errors='ignore'))
         if not entries:
             print('no commands saved yet')
-            sys.exit(1)
+            return 1
 
         fzf_input = []
         command_map = {}
@@ -176,10 +179,11 @@ class Plugin:
         ]
         result = subprocess.run(fzf_command, input='\n'.join(fzf_input), capture_output=True, text=True)
         if result.returncode != 0 or not result.stdout.strip():
-            return
+            return 0
         command_text = result.stdout.strip().split(DELIMTER)[0]
         if command_text:
             print(command_text)
+        return 0
 
     def _shell_history(self) -> list[str]:
         history_files = (pathlib.Path.home() / '.bash_history', pathlib.Path.home() / '.zsh_history')
@@ -233,12 +237,12 @@ def register(parser) -> None:
     subparsers.add_parser('pick', help='fzf-pick a saved command and print it (pipe into a shell wrapper)')
 
 
-def run(ctx: dict) -> None:
-    Plugin(ctx).run()
+def run(ctx: dict) -> int:
+    return Plugin(ctx).run()
 
 
 if __name__ == '__main__':
     import json
     import sys
 
-    run(json.load(sys.stdin))
+    sys.exit(run(json.load(sys.stdin)))

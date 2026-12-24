@@ -24,21 +24,22 @@ def prompt(prompt_text: str) -> str:
         return ''
 
 
-def open_in_editor(ctx: dict, file_path: pathlib.Path, also_open_directory: bool = False) -> None:
+def open_in_editor(ctx: dict, file_path: pathlib.Path, also_open_directory: bool = False) -> int:
     editor = ctx['config'].get('editor', 'vim')
     if not editor or any(c in editor for c in ';&|`') or '$(' in editor:
         print(f'invalid editor command: {editor}')
-        sys.exit(1)
+        return 1
 
     cmd = [editor, ctx['notes_dir'], str(file_path)] if also_open_directory else [editor, str(file_path)]
     try:
         subprocess.run(cmd, check=True)
     except subprocess.CalledProcessError:
         print(f'failed to open {file_path} with {editor}')
-        sys.exit(1)
+        return 1
     except FileNotFoundError:
         print(f"editor '{editor}' not found")
-        sys.exit(1)
+        return 1
+    return 0
 
 
 def save_config(ctx: dict, config: dict) -> None:

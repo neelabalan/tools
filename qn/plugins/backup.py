@@ -2,7 +2,6 @@
 
 import pathlib
 import subprocess
-import sys
 import tempfile
 
 from _encryption import AgeEncryption
@@ -16,43 +15,41 @@ class Plugin:
     def __init__(self, ctx: dict):
         self.ctx = ctx
 
-    def run(self) -> None:
+    def run(self) -> int:
         args = self.ctx['args']
         config = self.ctx['config']
         command = args.get('backup_command') or 'create'
 
         if command == 'restore':
-            self._restore()
-            return
+            return self._restore()
 
         if command == 'configure':
-            self._configure()
-            return
+            return self._configure()
 
         notes_dir = pathlib.Path(self.ctx['notes_dir'])
         backup_dir = expand_path(config.get('backup_dir', '~/notes_backups'))
 
         if not notes_dir.exists():
             print('notes directory does not exist')
-            sys.exit(1)
+            return 1
 
         backup_dir.mkdir(parents=True, exist_ok=True)
 
         if args.get('encrypt', False):
-            self._backup_encrypted(notes_dir, backup_dir, config)
-        else:
-            self._backup_plain(notes_dir, backup_dir)
+            return self._backup_encrypted(notes_dir, backup_dir, config)
+        return self._backup_plain(notes_dir, backup_dir)
 
-    def _backup_plain(self, notes_dir: pathlib.Path, backup_dir: pathlib.Path) -> None:
+    def _backup_plain(self, notes_dir: pathlib.Path, backup_dir: pathlib.Path) -> int:
         backup_file = backup_dir / 'notes_backup.tar.gz'
         try:
             subprocess.run(['tar', '-czf', str(backup_file), '-C', str(notes_dir.parent), notes_dir.name], check=True)
             print(f'backup created: {backup_file}')
         except subprocess.CalledProcessError:
             print('backup failed')
-            sys.exit(1)
+            return 1
+        return 0
 
-    def _backup_encrypted(self, notes_dir: pathlib.Path, backup_dir: pathlib.Path, config: dict) -> None:
+    def _backup_encrypted(self, notes_dir: pathlib.Path, backup_dir: pathlib.Path, config: dict) -> int:
         encryption_tool = config.get('encryption_tool', 'age')
         backup_file = backup_dir / 'notes_backup.tar.gz.enc'
 
@@ -65,7 +62,7 @@ class Plugin:
                 public_key = config.get('age_public_key', '')
                 if not public_key:
                     print('age public key not configured in config')
-                    sys.exit(1)
+                    return 1
                 success = AgeEncryption.encrypt_file(temp_path, backup_file, public_key)
             elif encryption_tool == 'gpg':
                 recipient = config.get('gpg_recipient', '')
@@ -73,16 +70,16 @@ class Plugin:
 
             if success:
                 print(f'encrypted backup created: {backup_file}')
-            else:
-                print('backup encryption failed')
-                sys.exit(1)
+                return 0
+            print('backup encryption failed')
+            return 1
         except subprocess.CalledProcessError:
             print('backup creation failed')
-            sys.exit(1)
+            return 1
         finally:
             temp_path.unlink(missing_ok=True)
 
-    def _restore(self) -> None:
+    def _restore(self) -> int:
         args = self.ctx['args']
         config = self.ctx['config']
         backup_dir = expand_path(config.get('backup_dir', '~/notes_backups'))
@@ -91,7 +88,7 @@ class Plugin:
 
         if not encrypted_backup.exists():
             print(f'no encrypted backup found at {encrypted_backup}')
-            sys.exit(1)
+            return 1
 
         output_dir = expand_path(args['output_dir']) if args.get('output_dir') else backup_dir
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -103,7 +100,7 @@ class Plugin:
                 private_key = config.get('age_private_key', '')
                 if not private_key:
                     print('age private key not configured in config')
-                    sys.exit(1)
+                    return 1
                 success = AgeEncryption.decrypt_file(encrypted_backup, decrypted_file, private_key)
             elif encryption_tool == 'gpg':
                 success = GPGEncryption.decrypt_file(encrypted_backup, decrypted_file)
@@ -116,17 +113,17 @@ class Plugin:
                     extract_dir.mkdir(parents=True, exist_ok=True)
                     subprocess.run(['tar', '-xzf', str(decrypted_file), '-C', str(extract_dir)], check=True)
                     print(f'archive extracted to: {extract_dir}')
-            else:
-                print('decryption failed')
-                sys.exit(1)
+                return 0
+            print('decryption failed')
+            return 1
         except subprocess.CalledProcessError as ex:
             print(f'extraction failed: {ex}')
-            sys.exit(1)
+            return 1
         except FileNotFoundError:
             print(f'{encryption_tool} tool not found')
-            sys.exit(1)
+            return 1
 
-    def _configure(self) -> None:
+    def _configure(self) -> int:
         config = dict(self.ctx['config'])
         backup_dir = prompt(f'backup directory [{config.get("backup_dir", "~/notes_backups")}]: ') or config.get(
             'backup_dir', '~/notes_backups'
@@ -182,6 +179,7 @@ class Plugin:
         )
         save_config(self.ctx, config)
         print('backup config saved')
+        return 0
 
 
 def register(parser) -> None:
@@ -196,12 +194,12 @@ def register(parser) -> None:
     subparsers.add_parser('configure', help='interactively configure backup/encryption settings')
 
 
-def run(ctx: dict) -> None:
-    Plugin(ctx).run()
+def run(ctx: dict) -> int:
+    return Plugin(ctx).run()
 
 
 if __name__ == '__main__':
     import json
     import sys
 
-    run(json.load(sys.stdin))
+    sys.exit(run(json.load(sys.stdin)))

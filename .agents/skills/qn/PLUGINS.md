@@ -12,17 +12,21 @@ A plugin module must expose two functions:
 - `register(parser)`: build the plugin's argparse subcommands. qn calls this
   in-process at startup to build the real argparse tree, so it must be fast
   and import-safe (stdlib only at import time).
-- `run(ctx)`: do the work. qn runs the plugin file isolated via
-  `uv run --script`, piping a ctx dict as JSON on stdin.
+- `run(ctx) -> int`: do the work and return an exit code: 0 = success,
+  1 = failure, 2 = usage. qn runs the plugin file isolated via
+  `uv run --script`, piping a ctx dict as JSON on stdin, and propagates the
+  plugin's exit code. Return non-zero on failure instead of printing and
+  returning 0 — agents detect failure from the exit code.
 
-The `if __name__ == '__main__'` block reads ctx from stdin and calls `run`:
+The `if __name__ == '__main__'` block reads ctx from stdin and exits with
+`run`'s return code:
 
 ```python
 if __name__ == '__main__':
     import json
     import sys
 
-    run(json.load(sys.stdin))
+    sys.exit(run(json.load(sys.stdin)))
 ```
 
 ## The ctx dict
@@ -51,24 +55,25 @@ class Plugin:
     def __init__(self, ctx: dict):
         self.ctx = ctx
 
-    def run(self) -> None:
+    def run(self) -> int:
         notes_dir = pathlib.Path(self.ctx['notes_dir'])
         print(f'notes live in {notes_dir}')
+        return 0
 
 
 def register(parser) -> None:
     pass
 
 
-def run(ctx: dict) -> None:
-    Plugin(ctx).run()
+def run(ctx: dict) -> int:
+    return Plugin(ctx).run()
 
 
 if __name__ == '__main__':
     import json
     import sys
 
-    run(json.load(sys.stdin))
+    sys.exit(run(json.load(sys.stdin)))
 ```
 
 Save as `qn/plugins/greet.py`; `qn greet` now works.
