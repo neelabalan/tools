@@ -12,6 +12,8 @@ qn manages a directory of plain markdown notes. Notes are just files, so the
 agent can find and edit them directly with rg/grep and the read/edit tools.
 qn adds a tag index, journaling, command bookmarks, link auditing, and backups
 on top. qn is tag-driven: there is no search command, and none is needed.
+See `NOTES.md` in this directory for how notes are written: tag conventions,
+qn-links blocks, and retrieval patterns.
 
 ## Locating the notes
 
@@ -38,6 +40,8 @@ Notes are organized by `#tag` markers. To work on a topic:
 3. Read or edit the matched files directly.
 
 `rg`/`grep` over the notes directory is the primary way to find note content.
+URLs are additionally indexed by tag in `~/.config/qn/qn.db`; query it to
+retrieve links by tag (see `NOTES.md`).
 
 ## Commands
 
