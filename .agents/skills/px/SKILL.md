@@ -23,12 +23,47 @@ working directory marks a px project.
 - Each language uses its native tooling: uv (python), pnpm+tsx (js/ts),
   cargo (rust), go (go).
 
+## Configuration (.px.json)
+
+`.px.json` defines the project: which languages are available and where their
+files live. Before creating or modifying anything, check whether `.px.json`
+already exists in the working directory. If it does, read it and work within
+its configuration.
+
+For a new experiment, create a `.px.json` with a `languages` object keyed by
+language (`python`, `js`, `ts`, `rust`, `go`). Each entry:
+
+- `dir` (required): flat directory for the language's files, e.g. `"python"`.
+  A single name only; path separators are rejected.
+- `source_template` (optional): text `px new` writes into a new source file.
+- `test_template` (optional): starter text for tests. Written to a separate
+  `<stem>_test<suffix>` file (e.g. `foo_test.py`) for python/js/ts/go; rust
+  inlines it into the source file instead.
+
+Minimal Python-only experiment:
+
+```json
+{
+  "languages": {
+    "python": {
+      "dir": "python",
+      "source_template": "def main():\n    pass\n\n\nif __name__ == '__main__':\n    main()\n",
+      "test_template": "def test_main():\n    pass\n"
+    }
+  }
+}
+```
+
+Add more language entries as needed. Run `px init -y` afterward to set up the
+toolchain; it initializes only the languages listed in the file, so a minimal
+config stays fast.
+
 ## Agent workflow
 
-1. Confirm `.px.json` exists in the working directory. If it does not, run
-   `px init -y` to create it and set up the language directories
-   (non-interactive). Exit 7 means a required tool (uv/pnpm/cargo/go) is
-   missing. Install it and re-run.
+1. Check for `.px.json` in the working directory. If present, read it and work
+   within its configuration. If absent, create one for your experiment (see
+   Configuration), then run `px init -y` to set up the toolchain. Exit 7 means
+   a required tool (uv/pnpm/cargo/go) is missing; install it and re-run.
 2. Create a file: `px new foo.rs`.
    - stdout reports what was created (see Output format below).
    - Exit 0 = created; exit 6 = it already existed (the path is still printed).
