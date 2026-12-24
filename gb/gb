@@ -39,6 +39,7 @@ class RepoStatus:
     conflicts: int
     stashes: int
     error: str
+    fetch_error: str = ''
 
 
 def run_git(repo: pathlib.Path, args: list[str], timeout: int = 15) -> subprocess.CompletedProcess:
@@ -129,25 +130,27 @@ def count_stashes(repo: pathlib.Path) -> int:
     return len([line for line in result.stdout.splitlines() if line.strip()])
 
 
-def collect_status(repo: pathlib.Path) -> RepoStatus:
+def collect_status(repo: pathlib.Path, fetch_error: str = '') -> RepoStatus:
     result = run_git(repo, ['status', '--porcelain=2', '--branch'])
     if result.returncode != 0:
-        return RepoStatus(repo, '', False, 0, 0, 0, 0, 0, 0, 0, result.stderr.strip())
+        return RepoStatus(repo, '', False, 0, 0, 0, 0, 0, 0, 0, result.stderr.strip(), fetch_error)
 
     fields = parse_status_lines(result.stdout.splitlines())
     stashes = count_stashes(repo)
-    return RepoStatus(path=repo, stashes=stashes, error='', **fields)
+    return RepoStatus(path=repo, stashes=stashes, error='', fetch_error=fetch_error, **fields)
 
 
-def fetch_repo(repo: pathlib.Path) -> None:
-    run_git(repo, ['fetch', '--quiet', '--all'], timeout=30)
+def fetch_repo(repo: pathlib.Path) -> str:
+    result = run_git(repo, ['fetch', '--quiet', '--all'], timeout=30)
+    return '' if result.returncode == 0 else first_error_line(result.stderr or result.stdout)
 
 
 def collect_all(repos: list[pathlib.Path], fetch: bool, workers: int) -> list[RepoStatus]:
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+        fetch_errors: dict[pathlib.Path, str] = {}
         if fetch:
-            list(executor.map(fetch_repo, repos))
-        return list(executor.map(collect_status, repos))
+            fetch_errors = dict(zip(repos, executor.map(fetch_repo, repos)))
+        return list(executor.map(lambda repo: collect_status(repo, fetch_errors.get(repo, '')), repos))
 
 
 def is_dirty(status: RepoStatus) -> bool:
@@ -165,7 +168,9 @@ def status_label(status: RepoStatus) -> str:
     labels = []
     if is_dirty(status):
         labels.append('dirty')
-    if status.ahead > 0 and status.behind > 0:
+    if status.fetch_error:
+        labels.append('fetch-failed')
+    elif status.ahead > 0 and status.behind > 0:
         labels.append('diverged')
     elif status.ahead > 0:
         labels.append('ahead')
@@ -200,6 +205,8 @@ def first_error_line(message: str) -> str:
 
 
 def ahead_behind(status: RepoStatus) -> str:
+    if status.fetch_error:
+        return '-'
     if status.ahead == 0 and status.behind == 0:
         return '-'
     return f'+{status.ahead}/-{status.behind}'
@@ -270,11 +277,15 @@ def print_json(statuses: list[RepoStatus]) -> None:
             row['branch'] = s.branch
         row['label'] = status_label(s)
         for field in ('ahead', 'behind', 'staged', 'unstaged', 'untracked', 'conflicts', 'stashes'):
+            if s.fetch_error and field in ('ahead', 'behind'):
+                continue  # sync state is stale after a failed fetch; don't claim it
             value = getattr(s, field)
             if value:
                 row[field] = value
         if s.error:
             row['error'] = s.error
+        if s.fetch_error:
+            row['fetch_error'] = s.fetch_error
         rows.append(row)
     print(json.dumps(rows, indent=2))
 
@@ -738,6 +749,8 @@ def run_clone(args: argparse.Namespace) -> None:
     print(f'cloning {len(repos)} repositories into {dest_dir}')
     results = clone_all(repos, dest_dir, forge, args.ssh, args.workers)
     print_clone_results(results)
+    if any(line.startswith('failed') for line in results):
+        sys.exit(1)
 
 
 def download_folder(
@@ -837,6 +850,8 @@ def run_pull(args: argparse.Namespace) -> None:
     statuses = collect_all(repos, False, args.workers)
     results = pull_all(statuses, args.workers)
     print_pull_results(results)
+    if any(line.startswith('failed') for line in results):
+        sys.exit(1)
 
 
 def merged_branches(repo: pathlib.Path, protected: set[str]) -> list[str]:
@@ -889,6 +904,8 @@ def run_prune(args: argparse.Namespace) -> None:
     if not args.apply:
         print()
         print('dry run, nothing deleted, pass --apply to actually delete these branches')
+    if any(line.startswith('failed to delete') for line in lines):
+        sys.exit(1)
 
 
 @dataclasses.dataclass(frozen=True)
