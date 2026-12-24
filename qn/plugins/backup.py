@@ -2,11 +2,13 @@
 
 import pathlib
 import subprocess
+import sys
 import tempfile
 
 from _encryption import AgeEncryption
 from _encryption import GPGEncryption
 from _utils import expand_path
+from _utils import prompt
 from _utils import save_config
 
 
@@ -32,7 +34,7 @@ class Plugin:
 
         if not notes_dir.exists():
             print('notes directory does not exist')
-            return
+            sys.exit(1)
 
         backup_dir.mkdir(parents=True, exist_ok=True)
 
@@ -48,9 +50,10 @@ class Plugin:
             print(f'backup created: {backup_file}')
         except subprocess.CalledProcessError:
             print('backup failed')
+            sys.exit(1)
 
     def _backup_encrypted(self, notes_dir: pathlib.Path, backup_dir: pathlib.Path, config: dict) -> None:
-        encryption_tool = config['encryption_tool']
+        encryption_tool = config.get('encryption_tool', 'age')
         backup_file = backup_dir / 'notes_backup.tar.gz.enc'
 
         with tempfile.NamedTemporaryFile(suffix='.tar.gz', delete=False) as temp_file:
@@ -62,7 +65,7 @@ class Plugin:
                 public_key = config.get('age_public_key', '')
                 if not public_key:
                     print('age public key not configured in config')
-                    return
+                    sys.exit(1)
                 success = AgeEncryption.encrypt_file(temp_path, backup_file, public_key)
             elif encryption_tool == 'gpg':
                 recipient = config.get('gpg_recipient', '')
@@ -72,21 +75,23 @@ class Plugin:
                 print(f'encrypted backup created: {backup_file}')
             else:
                 print('backup encryption failed')
+                sys.exit(1)
         except subprocess.CalledProcessError:
             print('backup creation failed')
+            sys.exit(1)
         finally:
             temp_path.unlink(missing_ok=True)
 
     def _restore(self) -> None:
         args = self.ctx['args']
         config = self.ctx['config']
-        backup_dir = expand_path(config['backup_dir'])
-        encryption_tool = config['encryption_tool']
+        backup_dir = expand_path(config.get('backup_dir', '~/notes_backups'))
+        encryption_tool = config.get('encryption_tool', 'age')
         encrypted_backup = backup_dir / 'notes_backup.tar.gz.enc'
 
         if not encrypted_backup.exists():
             print(f'no encrypted backup found at {encrypted_backup}')
-            return
+            sys.exit(1)
 
         output_dir = expand_path(args['output_dir']) if args.get('output_dir') else backup_dir
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -98,14 +103,14 @@ class Plugin:
                 private_key = config.get('age_private_key', '')
                 if not private_key:
                     print('age private key not configured in config')
-                    return
+                    sys.exit(1)
                 success = AgeEncryption.decrypt_file(encrypted_backup, decrypted_file, private_key)
             elif encryption_tool == 'gpg':
                 success = GPGEncryption.decrypt_file(encrypted_backup, decrypted_file)
 
             if success:
                 print(f'backup decrypted to: {decrypted_file}')
-                response = input('extract the decrypted archive? (y/N): ')
+                response = prompt('extract the decrypted archive? (y/N): ')
                 if response.lower() == 'y':
                     extract_dir = output_dir / 'extracted_notes'
                     extract_dir.mkdir(parents=True, exist_ok=True)
@@ -113,18 +118,21 @@ class Plugin:
                     print(f'archive extracted to: {extract_dir}')
             else:
                 print('decryption failed')
+                sys.exit(1)
         except subprocess.CalledProcessError as ex:
             print(f'extraction failed: {ex}')
+            sys.exit(1)
         except FileNotFoundError:
             print(f'{encryption_tool} tool not found')
+            sys.exit(1)
 
     def _configure(self) -> None:
         config = dict(self.ctx['config'])
-        backup_dir = input(f'backup directory [{config.get("backup_dir", "~/notes_backups")}]: ').strip() or config.get(
+        backup_dir = prompt(f'backup directory [{config.get("backup_dir", "~/notes_backups")}]: ') or config.get(
             'backup_dir', '~/notes_backups'
         )
         encryption_tool = config.get('encryption_tool', 'age')
-        value = input(f'encryption tool (age/gpg) [{encryption_tool}]: ').strip() or encryption_tool
+        value = prompt(f'encryption tool (age/gpg) [{encryption_tool}]: ') or encryption_tool
         if value.lower() in ('age', 'gpg'):
             encryption_tool = value.lower()
 
@@ -142,26 +150,26 @@ class Plugin:
                     print(f'generated age public key: {public_key}')
                     print('age private key will be stored in config for decryption')
                 else:
-                    age_public_key = input('age public key (leave empty to skip encryption): ').strip()
-                    age_private_key = input('age private key (leave empty to skip encryption): ').strip()
+                    age_public_key = prompt('age public key (leave empty to skip encryption): ')
+                    age_private_key = prompt('age private key (leave empty to skip encryption): ')
             else:
-                age_public_key = input('age public key (leave empty to skip encryption): ').strip()
-                age_private_key = input('age private key (leave empty to skip encryption): ').strip()
+                age_public_key = prompt('age public key (leave empty to skip encryption): ')
+                age_private_key = prompt('age private key (leave empty to skip encryption): ')
 
         elif encryption_tool == 'gpg':
             if not gpg_recipient:
                 print('generating gpg keypair...')
-                gpg_name = input('gpg key name [Quick Notes]: ').strip() or 'Quick Notes'
-                gpg_email = input('gpg key email [notes@localhost]: ').strip() or 'notes@localhost'
+                gpg_name = prompt('gpg key name [Quick Notes]: ') or 'Quick Notes'
+                gpg_email = prompt('gpg key email [notes@localhost]: ') or 'notes@localhost'
                 recipient = GPGEncryption.generate_keypair(gpg_name, gpg_email)
                 if recipient:
                     gpg_recipient = recipient
                     print(f'generated gpg key id: {recipient}')
                     print('gpg private key is stored in gpg keyring')
                 else:
-                    gpg_recipient = input('gpg recipient (leave empty for symmetric encryption): ').strip()
+                    gpg_recipient = prompt('gpg recipient (leave empty for symmetric encryption): ')
             else:
-                gpg_recipient = input('gpg recipient (leave empty for symmetric encryption): ').strip()
+                gpg_recipient = prompt('gpg recipient (leave empty for symmetric encryption): ')
 
         config.update(
             {

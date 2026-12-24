@@ -9,6 +9,7 @@ import pathlib
 import re
 import socketserver
 import sqlite3
+import sys
 import threading
 import typing
 import urllib.error
@@ -328,7 +329,7 @@ class LinkManager:
         except ValueError as e:
             print(f'\nerror: {e}')
             print('no changes were made to the database')
-            return
+            sys.exit(1)
 
         self._update_database(all_tagged_urls, regular_urls)
 
@@ -478,7 +479,7 @@ class Plugin:
                 self.manager.check_duplicates()
             case 'browse':
                 try:
-                    port = int(config.get('browser_port', '8765'))
+                    port = int(config.get('port', '8765'))
                 except ValueError:
                     port = 8765
                 bind_address = config.get('bind_address', '127.0.0.1')
@@ -489,6 +490,7 @@ class Plugin:
                 print('  audit    - check for dead links')
                 print('  dupes    - check for duplicate links')
                 print('  browse   - open web interface to browse URLs')
+                sys.exit(2)
 
 
 def register(parser) -> None:

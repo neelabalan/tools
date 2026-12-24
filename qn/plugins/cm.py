@@ -55,6 +55,7 @@ class Plugin:
                 self._pick(command_file)
             case _:
                 print('usage: qn cm {new,add,edit,where,pick}')
+                sys.exit(2)
 
     def _command_file(self) -> pathlib.Path:
         notes_dir = pathlib.Path(self.ctx['notes_dir'])
@@ -123,7 +124,7 @@ class Plugin:
         command_text = args.get('command_text') or _prompt('command: ').strip()
         if not command_text:
             print('no command given, aborting')
-            return
+            sys.exit(1)
         tags = args.get('tag') or [t for t in _prompt('tag (comma separated): ').strip().split(',') if t.strip()]
         description = args.get('description', '') or _prompt('description: ').strip()
         self._append_entry(command_file, command_text, tags, description)
@@ -131,12 +132,12 @@ class Plugin:
     def _add(self, command_file: pathlib.Path) -> None:
         if shutil.which('fzf') is None:
             print('fzf is required for "add"')
-            return
+            sys.exit(1)
 
         history_lines = self._shell_history()
         if not history_lines:
             print('no shell history found')
-            return
+            sys.exit(1)
 
         result = subprocess.run(['fzf'], input='\n'.join(history_lines), capture_output=True, text=True)
         command_text = result.stdout.strip()
@@ -149,15 +150,15 @@ class Plugin:
     def _pick(self, command_file: pathlib.Path) -> None:
         if shutil.which('fzf') is None:
             print('fzf is required for "pick"')
-            return
+            sys.exit(1)
         if not command_file.exists():
             print(f'no command file at {command_file}')
-            return
+            sys.exit(1)
 
         entries = self.parse_commands(command_file.read_text(encoding='utf-8', errors='ignore'))
         if not entries:
             print('no commands saved yet')
-            return
+            sys.exit(1)
 
         fzf_input = []
         command_map = {}
@@ -181,14 +182,15 @@ class Plugin:
             print(command_text)
 
     def _shell_history(self) -> list[str]:
-        for history_file in (pathlib.Path.home() / '.bash_history',):
+        history_files = (pathlib.Path.home() / '.bash_history', pathlib.Path.home() / '.zsh_history')
+        lines: list[str] = []
+        for history_file in history_files:
             try:
-                lines = history_file.read_text(encoding='utf-8', errors='ignore').splitlines()
+                lines.extend(history_file.read_text(encoding='utf-8', errors='ignore').splitlines())
             except OSError:
                 continue
-            cleaned = (re.sub(r'^: \d+:\d+;', '', line) for line in lines)  # strip zsh history timestamps
-            return list(dict.fromkeys(reversed(list(cleaned))))
-        return []
+        cleaned = (re.sub(r'^: \d+:\d+;', '', line) for line in lines)  # strip zsh history timestamps
+        return list(dict.fromkeys(reversed(list(cleaned))))
 
     def _append_entry(self, command_file: pathlib.Path, command_text: str, tags: list[str], description: str) -> None:
         command_file.parent.mkdir(parents=True, exist_ok=True)

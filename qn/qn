@@ -25,6 +25,7 @@ PLUGINS_PATH = SCRIPT_DIR / 'plugins'
 DEFAULT_CONFIG = {
     'notes_dir': '~/notes',
     'editor': 'vim',
+    'append_note': 'inbox.md',
 }
 
 
@@ -107,7 +108,7 @@ def initialize_config() -> None:
     save_config({'notes_dir': notes_dir, 'editor': editor})
     print(f'\nconfig saved at {CONFIG_PATH}')
 
-    notes_dir_path = expand_path(notes_dir).mkdir(parents=True, exist_ok=True)
+    expand_path(notes_dir).mkdir(parents=True, exist_ok=True)
     print(f'notes directory created at {notes_dir}')
 
 def _import_plugin(plugin_file: pathlib.Path) -> types.ModuleType:
@@ -180,13 +181,22 @@ def run_plugin(plugin: dict, args: dict) -> int:
     return proc.returncode
 
 
-def create_note() -> None:
+def _new_note_path() -> pathlib.Path:
     notes_dir = get_notes_dir()
     hex_id = uuid.uuid4().hex[:8]
-    note_path = notes_dir / f'{hex_id}.md'
+    return notes_dir / f'{hex_id}.md'
 
+
+def create_note() -> None:
+    note_path = _new_note_path()
     note_path.touch()
     open_in_editor(note_path, also_open_directory=True)
+
+
+def create_note_with_text(text: str) -> None:
+    note_path = _new_note_path()
+    note_path.write_text(text + '\n', encoding='utf-8')
+    print(note_path)
 
 
 def append_to_note(text: str) -> None:
@@ -226,6 +236,7 @@ def prune_empty_files() -> None:
         return
 
     removed_count = 0
+    failed_count = 0
     for file_path in empty_files:
         try:
             file_path.unlink()
@@ -233,8 +244,11 @@ def prune_empty_files() -> None:
             removed_count += 1
         except OSError as e:
             print(f'failed to remove {file_path}: {e}')
+            failed_count += 1
 
     print(f'successfully removed {removed_count} empty file(s)')
+    if failed_count:
+        sys.exit(1)
 
 
 def main() -> None:
@@ -242,12 +256,16 @@ def main() -> None:
     subparsers = parser.add_subparsers(dest='command', help='Available commands')
 
     subparsers.add_parser('open', aliases=['o'], help='Open notes directory')
+    subparsers.add_parser('path', help='Print the path of the notes directory')
     subparsers.add_parser('init', help='Initialize configuration')
 
     subparsers.add_parser('prune', help='Remove empty note files')
 
     append_parser = subparsers.add_parser('append', aliases=['a'], help='Append text to note')
     append_parser.add_argument('text', nargs='+', help='Text to append')
+
+    new_parser = subparsers.add_parser('new', help='Create a new note with the given text and print its path')
+    new_parser.add_argument('text', nargs='+', help='Text for the new note')
 
     plugins = load_plugins()
     plugin_map = {}
@@ -265,6 +283,8 @@ def main() -> None:
         sys.exit(run_plugin(plugin, parsed_args))
     elif args.command in ['open', 'o']:
         open_in_editor(get_notes_dir())
+    elif args.command == 'path':
+        print(get_notes_dir())
     elif args.command == 'prune':
         prune_empty_files()
     elif args.command == 'init':
@@ -272,6 +292,9 @@ def main() -> None:
     elif args.command in ['append', 'a']:
         text = ' '.join(args.text)
         append_to_note(text)
+    elif args.command == 'new':
+        text = ' '.join(args.text)
+        create_note_with_text(text)
     else:
         create_note()
 
