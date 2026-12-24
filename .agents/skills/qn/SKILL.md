@@ -48,6 +48,9 @@ Notes are organized by `#tag` markers. To work on a topic:
 - `qn links audit`: report dead links (run `qn links catalog` first).
 - `qn links dupes`: report URLs appearing in multiple notes.
 - `qn cm where`: print the path to `command.md`.
+- `qn cm list [--tag <t>] [--query <text>] [--json]`: list saved commands,
+  optionally filtered by tag or a substring across command/tags/description.
+  `--json` prints `[{"command", "tags", "description"}]`.
 
 ### Mutating
 
@@ -85,6 +88,9 @@ layout above (e.g. `daily/20261224.md`).
 - Use `qn tags` to discover the tag vocabulary, then rg for `#tag`.
 - Never run the interactive commands above; they hang without a terminal.
 - `qn append` is the built-in way to add timestamped entries.
+- To retrieve a saved command, use `qn cm list --json` (add `--tag`/`--query`
+  to filter); to save one, use `qn cm new` with all three flags. Edit or delete
+  commands by editing `command.md` directly.
 - `qn links catalog` needs network; `audit` and `dupes` are offline.
 - `qn backup create` writes to `backup_dir` from config.
 

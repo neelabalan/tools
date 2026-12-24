@@ -1,6 +1,7 @@
 """command manager - bookmark and fzf-pick shell commands (markdown is source of truth)"""
 
 import dataclasses
+import json
 import pathlib
 import re
 import shutil
@@ -48,6 +49,8 @@ class Plugin:
         match args.get('cm_command'):
             case 'new':
                 return self._new(command_file, args)
+            case 'list':
+                return self._list(command_file, args)
             case 'add':
                 return self._add(command_file)
             case 'edit':
@@ -58,7 +61,7 @@ class Plugin:
             case 'pick' | None:
                 return self._pick(command_file)
             case _:
-                print('usage: qn cm {new,add,edit,where,pick}')
+                print('usage: qn cm {new,list,add,edit,where,pick}')
                 return EXIT_USAGE
 
     def _command_file(self) -> pathlib.Path:
@@ -132,6 +135,43 @@ class Plugin:
         tags = args.get('tag') or [t for t in _prompt('tag (comma separated): ').strip().split(',') if t.strip()]
         description = args.get('description', '') or _prompt('description: ').strip()
         self._append_entry(command_file, command_text, tags, description)
+        return EXIT_OK
+
+    def _list(self, command_file: pathlib.Path, args: dict) -> int:
+        entries: list[CommandEntry] = []
+        if command_file.exists():
+            entries = self.parse_commands(command_file.read_text(encoding='utf-8', errors='ignore'))
+
+        tag = args.get('tag')
+        if tag:
+            entries = [e for e in entries if tag in e.tags]
+
+        query = (args.get('query') or '').lower()
+        if query:
+            entries = [
+                e
+                for e in entries
+                if query in e.command.lower()
+                or query in e.description.lower()
+                or any(query in t.lower() for t in e.tags)
+            ]
+
+        if args.get('json'):
+            payload = [{'command': e.command, 'tags': list(e.tags), 'description': e.description} for e in entries]
+            print(json.dumps(payload, indent=2))
+            return EXIT_OK
+
+        if not entries:
+            print('no commands found')
+            return EXIT_OK
+
+        for entry in entries:
+            print(entry.command)
+            if entry.tags:
+                print('  tags: ' + ' '.join(f'#{t}' for t in entry.tags))
+            if entry.description:
+                print(f'  description: {entry.description}')
+            print()
         return EXIT_OK
 
     def _add(self, command_file: pathlib.Path) -> int:
@@ -233,6 +273,11 @@ def register(parser) -> None:
     new_parser.add_argument('--command', dest='command_text')
     new_parser.add_argument('--tag', action='append', default=[])
     new_parser.add_argument('--description', default='')
+
+    list_parser = subparsers.add_parser('list', help='list saved commands (filter by tag/query, or output JSON)')
+    list_parser.add_argument('--tag', help='only commands with this tag')
+    list_parser.add_argument('--query', help='case-insensitive substring filter (command, tags, description)')
+    list_parser.add_argument('--json', action='store_true', help='output as JSON')
 
     subparsers.add_parser('add', help='pick a command from shell history and append it')
     subparsers.add_parser('edit', help='open commands.md in the editor')
