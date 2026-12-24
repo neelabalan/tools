@@ -16,7 +16,7 @@ A plugin module must expose two functions:
   1 = failure, 2 = usage. qn runs the plugin file isolated via
   `uv run --script`, piping a ctx dict as JSON on stdin, and propagates the
   plugin's exit code. Return non-zero on failure instead of printing and
-  returning 0 — agents detect failure from the exit code.
+  returning 0. Agents detect failure from the exit code.
 
 The `if __name__ == '__main__'` block reads ctx from stdin and exits with
 `run`'s return code:
