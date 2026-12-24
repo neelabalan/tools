@@ -16,6 +16,10 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
+from _utils import EXIT_ERROR
+from _utils import EXIT_OK
+from _utils import EXIT_USAGE
+
 
 class TitleExtractor(html.parser.HTMLParser):
     def __init__(self):
@@ -328,10 +332,10 @@ class LinkManager:
         except ValueError as e:
             print(f'\nerror: {e}')
             print('no changes were made to the database')
-            return 1
+            return EXIT_ERROR
 
         self._update_database(all_tagged_urls, regular_urls)
-        return 0
+        return EXIT_OK
 
     def audit(self) -> None:
         with sqlite3.connect(self.db_path) as conn:
@@ -475,10 +479,10 @@ class Plugin:
                 return self.manager.catalog()
             case 'audit':
                 self.manager.audit()
-                return 0
+                return EXIT_OK
             case 'dupes':
                 self.manager.check_duplicates()
-                return 0
+                return EXIT_OK
             case 'browse':
                 try:
                     port = int(config.get('port', '8765'))
@@ -486,14 +490,14 @@ class Plugin:
                     port = 8765
                 bind_address = config.get('bind_address', '127.0.0.1')
                 self.manager.browse_urls(port=port, bind_address=bind_address)
-                return 0
+                return EXIT_OK
             case _:
                 print('usage: qn links {catalog,audit,dupes,browse}')
                 print('  catalog  - scan notes and build/update link index')
                 print('  audit    - check for dead links')
                 print('  dupes    - check for duplicate links')
                 print('  browse   - open web interface to browse URLs')
-                return 2
+                return EXIT_USAGE
 
 
 def register(parser) -> None:

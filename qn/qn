@@ -22,6 +22,11 @@ SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 CONFIG_PATH = pathlib.Path.home() / '.config/qn/qn.json'
 PLUGINS_PATH = SCRIPT_DIR / 'plugins'
 
+# exit codes: 0 = success, 1 = failure, 2 = usage (like gb). duplicated in plugins/_utils.py.
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_USAGE = 2
+
 DEFAULT_CONFIG = {
     'notes_dir': '~/notes',
     'editor': 'vim',
@@ -67,7 +72,7 @@ def open_in_editor(file_path: pathlib.Path, also_open_directory: bool = False) -
     editor = config['editor']
     if not editor or ';' in editor or '&' in editor or '|' in editor or '$(' in editor or '`' in editor:
         print(f'invalid editor command: {editor}')
-        sys.exit(1)
+        sys.exit(EXIT_ERROR)
 
     if also_open_directory:
         notes_dir = get_notes_dir()
@@ -78,16 +83,16 @@ def open_in_editor(file_path: pathlib.Path, also_open_directory: bool = False) -
             pass
         except FileNotFoundError:
             print(f"editor '{editor}' not found")
-            sys.exit(1)
+            sys.exit(EXIT_ERROR)
 
     try:
         subprocess.run([editor, str(file_path)], check=True)
     except subprocess.CalledProcessError:
         print(f'failed to open {file_path} with {editor}')
-        sys.exit(1)
+        sys.exit(EXIT_ERROR)
     except FileNotFoundError:
         print(f"editor '{editor}' not found")
-        sys.exit(1)
+        sys.exit(EXIT_ERROR)
 
 
 def prompt_config_value(prompt_text: str, default_value: str) -> str:
@@ -166,7 +171,7 @@ def build_ctx(args: dict) -> dict:
 def run_plugin(plugin: dict, args: dict) -> int:
     if shutil.which('uv') is None:
         print(f'error: plugin "{plugin["name"]}" requires uv but uv is not installed')
-        return 1
+        return EXIT_ERROR
 
     ctx = build_ctx(args)
     try:
@@ -177,7 +182,7 @@ def run_plugin(plugin: dict, args: dict) -> int:
         )
     except OSError as ex:
         print(f'failed to run plugin "{plugin["name"]}": {ex}')
-        return 1
+        return EXIT_ERROR
     return proc.returncode
 
 
@@ -248,7 +253,7 @@ def prune_empty_files() -> None:
 
     print(f'successfully removed {removed_count} empty file(s)')
     if failed_count:
-        sys.exit(1)
+        sys.exit(EXIT_ERROR)
 
 
 def main() -> None:
@@ -302,5 +307,5 @@ def main() -> None:
 if __name__ == '__main__':
     if sys.version_info < (3, 11):
         print('error: this script requires Python 3.11 or later')
-        sys.exit(1)
+        sys.exit(EXIT_ERROR)
     main()

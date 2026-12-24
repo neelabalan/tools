@@ -7,6 +7,9 @@ import shutil
 import subprocess
 import sys
 
+from _utils import EXIT_ERROR
+from _utils import EXIT_OK
+from _utils import EXIT_USAGE
 from _utils import open_in_editor
 
 DELIMTER = '\x1f'
@@ -51,12 +54,12 @@ class Plugin:
                 return open_in_editor(self.ctx, command_file)
             case 'where':
                 print(command_file)
-                return 0
+                return EXIT_OK
             case 'pick' | None:
                 return self._pick(command_file)
             case _:
                 print('usage: qn cm {new,add,edit,where,pick}')
-                return 2
+                return EXIT_USAGE
 
     def _command_file(self) -> pathlib.Path:
         notes_dir = pathlib.Path(self.ctx['notes_dir'])
@@ -125,43 +128,43 @@ class Plugin:
         command_text = args.get('command_text') or _prompt('command: ').strip()
         if not command_text:
             print('no command given, aborting')
-            return 1
+            return EXIT_ERROR
         tags = args.get('tag') or [t for t in _prompt('tag (comma separated): ').strip().split(',') if t.strip()]
         description = args.get('description', '') or _prompt('description: ').strip()
         self._append_entry(command_file, command_text, tags, description)
-        return 0
+        return EXIT_OK
 
     def _add(self, command_file: pathlib.Path) -> int:
         if shutil.which('fzf') is None:
             print('fzf is required for "add"')
-            return 1
+            return EXIT_ERROR
 
         history_lines = self._shell_history()
         if not history_lines:
             print('no shell history found')
-            return 1
+            return EXIT_ERROR
 
         result = subprocess.run(['fzf'], input='\n'.join(history_lines), capture_output=True, text=True)
         command_text = result.stdout.strip()
         if not command_text:
-            return 0
+            return EXIT_OK
         tags = [t.strip() for t in _prompt('tag (comma separated): ').strip().split(',') if t.strip()]
         description = _prompt('description: ').strip()
         self._append_entry(command_file, command_text, tags, description)
-        return 0
+        return EXIT_OK
 
     def _pick(self, command_file: pathlib.Path) -> int:
         if shutil.which('fzf') is None:
             print('fzf is required for "pick"')
-            return 1
+            return EXIT_ERROR
         if not command_file.exists():
             print(f'no command file at {command_file}')
-            return 1
+            return EXIT_ERROR
 
         entries = self.parse_commands(command_file.read_text(encoding='utf-8', errors='ignore'))
         if not entries:
             print('no commands saved yet')
-            return 1
+            return EXIT_ERROR
 
         fzf_input = []
         command_map = {}
@@ -179,11 +182,11 @@ class Plugin:
         ]
         result = subprocess.run(fzf_command, input='\n'.join(fzf_input), capture_output=True, text=True)
         if result.returncode != 0 or not result.stdout.strip():
-            return 0
+            return EXIT_OK
         command_text = result.stdout.strip().split(DELIMTER)[0]
         if command_text:
             print(command_text)
-        return 0
+        return EXIT_OK
 
     def _shell_history(self) -> list[str]:
         history_files = (pathlib.Path.home() / '.bash_history', pathlib.Path.home() / '.zsh_history')

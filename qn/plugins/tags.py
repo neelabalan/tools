@@ -3,6 +3,8 @@
 import pathlib
 import re
 
+from _utils import EXIT_OK
+
 
 class Plugin:
     def __init__(self, ctx: dict):
@@ -23,7 +25,7 @@ class Plugin:
             print('\n'.join(sorted(all_tags, key=str.lower)))
         else:
             print('no tags found.')
-        return 0
+        return EXIT_OK
 
 
 def register(parser) -> None:

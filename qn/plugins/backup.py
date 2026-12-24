@@ -6,6 +6,8 @@ import tempfile
 
 from _encryption import AgeEncryption
 from _encryption import GPGEncryption
+from _utils import EXIT_ERROR
+from _utils import EXIT_OK
 from _utils import expand_path
 from _utils import prompt
 from _utils import save_config
@@ -31,7 +33,7 @@ class Plugin:
 
         if not notes_dir.exists():
             print('notes directory does not exist')
-            return 1
+            return EXIT_ERROR
 
         backup_dir.mkdir(parents=True, exist_ok=True)
 
@@ -46,8 +48,8 @@ class Plugin:
             print(f'backup created: {backup_file}')
         except subprocess.CalledProcessError:
             print('backup failed')
-            return 1
-        return 0
+            return EXIT_ERROR
+        return EXIT_OK
 
     def _backup_encrypted(self, notes_dir: pathlib.Path, backup_dir: pathlib.Path, config: dict) -> int:
         encryption_tool = config.get('encryption_tool', 'age')
@@ -62,7 +64,7 @@ class Plugin:
                 public_key = config.get('age_public_key', '')
                 if not public_key:
                     print('age public key not configured in config')
-                    return 1
+                    return EXIT_ERROR
                 success = AgeEncryption.encrypt_file(temp_path, backup_file, public_key)
             elif encryption_tool == 'gpg':
                 recipient = config.get('gpg_recipient', '')
@@ -70,12 +72,12 @@ class Plugin:
 
             if success:
                 print(f'encrypted backup created: {backup_file}')
-                return 0
+                return EXIT_OK
             print('backup encryption failed')
-            return 1
+            return EXIT_ERROR
         except subprocess.CalledProcessError:
             print('backup creation failed')
-            return 1
+            return EXIT_ERROR
         finally:
             temp_path.unlink(missing_ok=True)
 
@@ -88,7 +90,7 @@ class Plugin:
 
         if not encrypted_backup.exists():
             print(f'no encrypted backup found at {encrypted_backup}')
-            return 1
+            return EXIT_ERROR
 
         output_dir = expand_path(args['output_dir']) if args.get('output_dir') else backup_dir
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -100,7 +102,7 @@ class Plugin:
                 private_key = config.get('age_private_key', '')
                 if not private_key:
                     print('age private key not configured in config')
-                    return 1
+                    return EXIT_ERROR
                 success = AgeEncryption.decrypt_file(encrypted_backup, decrypted_file, private_key)
             elif encryption_tool == 'gpg':
                 success = GPGEncryption.decrypt_file(encrypted_backup, decrypted_file)
@@ -113,15 +115,15 @@ class Plugin:
                     extract_dir.mkdir(parents=True, exist_ok=True)
                     subprocess.run(['tar', '-xzf', str(decrypted_file), '-C', str(extract_dir)], check=True)
                     print(f'archive extracted to: {extract_dir}')
-                return 0
+                return EXIT_OK
             print('decryption failed')
-            return 1
+            return EXIT_ERROR
         except subprocess.CalledProcessError as ex:
             print(f'extraction failed: {ex}')
-            return 1
+            return EXIT_ERROR
         except FileNotFoundError:
             print(f'{encryption_tool} tool not found')
-            return 1
+            return EXIT_ERROR
 
     def _configure(self) -> int:
         config = dict(self.ctx['config'])
@@ -179,7 +181,7 @@ class Plugin:
         )
         save_config(self.ctx, config)
         print('backup config saved')
-        return 0
+        return EXIT_OK
 
 
 def register(parser) -> None:

@@ -102,9 +102,11 @@ import heavy deps inside `run()` if needed.
 ## Shared helpers
 
 `plugins/_utils.py` holds ctx-taking helpers (`open_in_editor`, `expand_path`,
-`save_config`). Import with `from _utils import ...`. Note: qn core duplicates
-these helpers so it stays a single self-contained script; keep both copies in
-sync manually.
+`save_config`) and the exit-code constants `EXIT_OK` (0), `EXIT_ERROR` (1), and
+`EXIT_USAGE` (2). Import with `from _utils import ...`. Use the constants
+instead of bare literals in `return`/`sys.exit` for clarity. Note: qn core
+duplicates these helpers and constants so it stays a single self-contained
+script; keep both copies in sync manually.
 
 ## Interactive prompts
 
