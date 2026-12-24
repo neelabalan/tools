@@ -12,6 +12,9 @@ Rules it lives by:
   - each language uses its own native tooling: uv (python), pnpm+tsx (js/ts), cargo (rust), go (go)
   - `px new foo.rs` / `px run foo.rs` / `px test foo.rs` just take a filename; px knows
     where it lives because there's exactly one directory per language.
+  - designed for humans and agents: `px new` is non-interactive and prints the
+    created path as plain text; `px open` is the human path (creates the file if
+    needed, then opens $EDITOR).
 """
 
 import abc
@@ -27,12 +30,28 @@ import typing
 DEBUG = os.getenv('DEBUG', '').lower() in ('true', '1')
 CAPTURE_OUTPUT = not DEBUG
 
+# Exit codes: meaningful signals for scripts and agents.
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_USAGE = 2
+EXIT_NO_CONFIG = 3
+EXIT_BAD_CONFIG = 4
+EXIT_NOT_FOUND = 5
+EXIT_EXISTS = 6
+EXIT_MISSING_TOOL = 7
+
 
 @dataclasses.dataclass
 class LanguageEntry:
     dir: str
     source_template: str = ''
     test_template: str | None = None
+
+
+@dataclasses.dataclass
+class NewResult:
+    path: pathlib.Path
+    test_path: pathlib.Path | None = None
 
 
 @dataclasses.dataclass
@@ -112,7 +131,7 @@ class LanguageHandler(abc.ABC):
     def init_project(self) -> None: ...
 
     @abc.abstractmethod
-    def new(self, path: pathlib.Path) -> None: ...
+    def new(self, path: pathlib.Path) -> NewResult: ...
 
     @abc.abstractmethod
     def run(self, path: pathlib.Path) -> subprocess.CompletedProcess: ...
@@ -171,19 +190,21 @@ class PythonHandler(LanguageHandler):
         if not gitignore.exists():
             download_gitignore(self.language, gitignore)
 
-    def new(self, path: pathlib.Path) -> None:
+    def new(self, path: pathlib.Path) -> NewResult:
         path.write_text(self.entry.source_template)
-        print(f'created: {path}')
+        test_path = None
         if self.entry.test_template:
             test_path = self.test_path_for(path)
             test_path.write_text(self.entry.test_template)
-            print(f'created: {test_path}')
+        return NewResult(path=path, test_path=test_path)
 
     def run(self, path: pathlib.Path) -> subprocess.CompletedProcess:
         return subprocess.run(['uv', 'run', 'python', str(path)], cwd=self.dir)
 
     def test(self, path: pathlib.Path) -> subprocess.CompletedProcess:
-        return subprocess.run(['uv', 'run', 'pytest', '-v', str(path)], cwd=self.dir)
+        test_path = self.test_path_for(path)
+        target = test_path if test_path.exists() else path
+        return subprocess.run(['uv', 'run', 'pytest', '-v', str(target)], cwd=self.dir)
 
     def check(self, path: pathlib.Path) -> subprocess.CompletedProcess:
         return subprocess.run(['uv', 'run', 'ruff', 'check', str(path)], cwd=self.dir)
@@ -255,19 +276,21 @@ class NodeHandlerBase(LanguageHandler, abc.ABC):
         data = json.loads(package_json.read_text())
         return package in data.get('dependencies', {}) or package in data.get('devDependencies', {})
 
-    def new(self, path: pathlib.Path) -> None:
+    def new(self, path: pathlib.Path) -> NewResult:
         path.write_text(self.entry.source_template)
-        print(f'created: {path}')
+        test_path = None
         if self.entry.test_template:
             test_path = self.test_path_for(path)
             test_path.write_text(self.entry.test_template)
-            print(f'created: {test_path}')
+        return NewResult(path=path, test_path=test_path)
 
     def run(self, path: pathlib.Path) -> subprocess.CompletedProcess:
         return subprocess.run(['pnpm', 'exec', 'tsx', str(path)], cwd=self.dir)
 
     def test(self, path: pathlib.Path) -> subprocess.CompletedProcess:
-        return subprocess.run(['pnpm', 'exec', 'tsx', '--test', str(path)], cwd=self.dir)
+        test_path = self.test_path_for(path)
+        target = test_path if test_path.exists() else path
+        return subprocess.run(['pnpm', 'exec', 'tsx', '--test', str(target)], cwd=self.dir)
 
 
 @register
@@ -341,27 +364,34 @@ class RustHandler(LanguageHandler):
     source_template = 'fn main() {\n}\n'
     test_template = '#[test]\nfn it_works() {\n    assert!(true);\n}\n'
 
-    def init_project(self) -> None:
+    def _ensure_cargo_toml(self) -> bool:
+        """Create a minimal Cargo.toml if missing. Returns True if it was created."""
         cargo_toml = self.dir / 'Cargo.toml'
-        if not cargo_toml.exists():
-            crate_name = self.dir.name.replace('-', '_')
-            cargo_toml.write_text(f'[package]\nname = "{crate_name}"\nversion = "0.1.0"\nedition = "2021"\n')
-            print(f'created: {cargo_toml}')
+        if cargo_toml.exists():
+            return False
+        crate_name = self.dir.name.replace('-', '_')
+        cargo_toml.write_text(f'[package]\nname = "{crate_name}"\nversion = "0.1.0"\nedition = "2021"\n')
+        return True
+
+    def init_project(self) -> None:
+        if self._ensure_cargo_toml():
+            print(f'created: {self.dir / "Cargo.toml"}')
 
         gitignore = self.dir / '.gitignore'
         if not gitignore.exists():
             download_gitignore(self.language, gitignore)
 
-    def new(self, path: pathlib.Path) -> None:
+    def new(self, path: pathlib.Path) -> NewResult:
         content = self.entry.source_template
         if self.entry.test_template:
             test_body = '\n'.join(f'    {line}' if line else '' for line in self.entry.test_template.splitlines())
             content = content.rstrip() + (f'\n\n#[cfg(test)]\nmod tests {{\n    use super::*;\n\n{test_body}\n}}\n')
         path.write_text(content)
-        print(f'created: {path}')
         self._register_bin(path)
+        return NewResult(path=path)
 
     def _register_bin(self, path: pathlib.Path) -> None:
+        self._ensure_cargo_toml()
         cargo_toml = self.dir / 'Cargo.toml'
         entry = f'\n[[bin]]\nname = "{path.stem}"\npath = "{path.name}"\n'
         content = cargo_toml.read_text()
@@ -399,13 +429,13 @@ class GoHandler(LanguageHandler):
         if not gitignore.exists():
             download_gitignore(self.language, gitignore)
 
-    def new(self, path: pathlib.Path) -> None:
+    def new(self, path: pathlib.Path) -> NewResult:
         path.write_text(self.entry.source_template)
-        print(f'created: {path}')
+        test_path = None
         if self.entry.test_template:
             test_path = self.test_path_for(path)
             test_path.write_text(self.entry.test_template)
-            print(f'created: {test_path}')
+        return NewResult(path=path, test_path=test_path)
 
     def run(self, path: pathlib.Path) -> subprocess.CompletedProcess:
         return subprocess.run(['go', 'run', path.name], cwd=self.dir)
@@ -455,15 +485,15 @@ def require_config() -> Config:
     if not config_path.exists():
         print(f'error: no {Config.FILENAME} found in the current directory.', file=sys.stderr)
         print('run `px init` to create one.', file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_NO_CONFIG)
     try:
         return Config.load(pathlib.Path.cwd())
     except (ValueError, json.JSONDecodeError) as e:
         print(f'error: invalid {Config.FILENAME}: {e}', file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_BAD_CONFIG)
 
 
-def cmd_init() -> int:
+def cmd_init(yes: bool = False) -> int:
     config_path = pathlib.Path.cwd() / Config.FILENAME
     sample = Config.sample()
 
@@ -471,10 +501,16 @@ def cmd_init() -> int:
         print(f'no {Config.FILENAME} found in {pathlib.Path.cwd()}')
         print('sample config:')
         print(json.dumps(sample, indent=2))
-        answer = input(f'create {config_path} with this sample? [y/N] ').strip().lower()
+        if yes:
+            answer = 'y'
+        else:
+            try:
+                answer = input(f'create {config_path} with this sample? [y/N] ').strip().lower()
+            except EOFError:
+                answer = ''
         if answer != 'y':
-            print('aborted. create .px.json yourself and re-run `px init`.')
-            return 1
+            print('aborted. create .px.json yourself and re-run `px init --yes`.')
+            return EXIT_ERROR
         config_path.write_text(json.dumps(sample, indent=2) + '\n')
         print(f'created: {config_path}')
 
@@ -482,10 +518,11 @@ def cmd_init() -> int:
         config = Config.load(pathlib.Path.cwd())
     except ValueError as e:
         print(f'config error: {e}', file=sys.stderr)
-        return 1
+        return EXIT_BAD_CONFIG
 
     handlers = build_handlers(config)
     had_error = False
+    missing_tool = False
     for lang, handler in handlers.items():
         handler.dir.mkdir(parents=True, exist_ok=True)
         print(f'created: {handler.dir}')
@@ -494,11 +531,14 @@ def cmd_init() -> int:
         except FileNotFoundError as e:
             print(f'error initializing {lang}: required tool not found: {e.filename}', file=sys.stderr)
             had_error = True
+            missing_tool = True
         except RuntimeError as e:
             print(f'error initializing {lang}: {e}', file=sys.stderr)
             had_error = True
 
-    return 1 if had_error else 0
+    if missing_tool:
+        return EXIT_MISSING_TOOL
+    return EXIT_ERROR if had_error else EXIT_OK
 
 
 def cmd_new(filename: str) -> int:
@@ -507,17 +547,24 @@ def cmd_new(filename: str) -> int:
         language, path = resolve(config, filename)
     except ValueError as e:
         print(f'error: {e}', file=sys.stderr)
-        return 1
+        return EXIT_USAGE
 
+    handler = build_handlers(config)[language]
     if path.exists():
-        print(f'file already exists: {path}')
-    else:
-        handler = build_handlers(config)[language]
-        handler.dir.mkdir(parents=True, exist_ok=True)
-        handler.new(path)
+        print(f'exists: {path}')
+        print(f'language: {language}')
+        test_path = handler.test_path_for(path)
+        if test_path.exists():
+            print(f'test: {test_path}')
+        return EXIT_EXISTS
 
-    subprocess.run([config.EDITOR, str(config.dir_for(language)), str(path)])
-    return 0
+    handler.dir.mkdir(parents=True, exist_ok=True)
+    result = handler.new(path)
+    print(f'created: {result.path}')
+    print(f'language: {language}')
+    if result.test_path:
+        print(f'test: {result.test_path}')
+    return EXIT_OK
 
 
 def cmd_exec(filename: str, action: str) -> int:
@@ -526,37 +573,57 @@ def cmd_exec(filename: str, action: str) -> int:
         language, path = resolve(config, filename)
     except ValueError as e:
         print(f'error: {e}', file=sys.stderr)
-        return 1
+        return EXIT_USAGE
 
     if not path.exists():
         print(f'error: {path} does not exist. create it with `px new {filename}`', file=sys.stderr)
-        return 1
+        return EXIT_NOT_FOUND
 
     handler = build_handlers(config)[language]
     try:
         result = getattr(handler, action)(path)
     except FileNotFoundError as e:
         print(f'error: required tool not found: {e.filename}', file=sys.stderr)
-        return 1
+        return EXIT_MISSING_TOOL
     return result.returncode
 
 
-def cmd_open(language: typing.Optional[str]) -> int:
+def cmd_open(target_arg: typing.Optional[str]) -> int:
     config = require_config()
-    if language:
-        if language not in config.languages:
-            print(f'error: unsupported language {language}. Supported: {", ".join(config.languages)}', file=sys.stderr)
-            return 1
-        target = config.dir_for(language)
-    else:
+
+    if target_arg is None:
         target = config.root
+    elif target_arg in config.languages:
+        target = config.dir_for(target_arg)
+    elif language_for_extension(config, pathlib.Path(target_arg).suffix):
+        # a filename: create it if missing (same as `px new`), then open in the editor
+        try:
+            language, path = resolve(config, target_arg)
+        except ValueError as e:
+            print(f'error: {e}', file=sys.stderr)
+            return EXIT_USAGE
+        handler = build_handlers(config)[language]
+        if path.exists():
+            print(f'exists: {path}')
+        else:
+            handler.dir.mkdir(parents=True, exist_ok=True)
+            handler.new(path)
+            print(f'created: {path}')
+        target = path
+    else:
+        print(
+            f'error: unknown target {target_arg!r}. expected a language ({", ".join(config.languages)}) '
+            'or a filename with a known extension (e.g. foo.rs)',
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
 
     if not target.exists():
         print(f'error: folder does not exist: {target}', file=sys.stderr)
-        return 1
+        return EXIT_NOT_FOUND
 
     subprocess.run([config.EDITOR, str(target)])
-    return 0
+    return EXIT_OK
 
 
 def main() -> None:
@@ -564,20 +631,21 @@ def main() -> None:
         description='flat, per-language project runner (python/js/ts/rust/go)',
         epilog=(
             'commands:\n'
-            '  init          create .px.json (if missing) and set up each language dir\n'
-            '  new <file>    create <file> from template, e.g. px new foo.rs\n'
-            '  run <file>    execute a file\n'
-            '  test <file>   run tests for a file\n'
-            '  check <file>  syntax/type check a file\n'
-            '  open [lang]   open the workspace or a language dir in the editor\n'
+            '  init [-y]       create .px.json (if missing) and set up each language dir\n'
+            '  new <file>      create <file> from template and print its path (no editor)\n'
+            '  run <file>      execute a file\n'
+            '  test <file>     run tests for a file\n'
+            '  check <file>    syntax/type check a file\n'
+            '  open [target]   open the workspace, a language dir, or create+open a file in the editor\n'
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     subparsers = parser.add_subparsers(dest='command', required=True)
 
-    subparsers.add_parser('init', help='create .px.json and set up language directories')
+    init_parser = subparsers.add_parser('init', help='create .px.json and set up language directories')
+    init_parser.add_argument('-y', '--yes', action='store_true', help='create .px.json without prompting')
 
-    new_parser = subparsers.add_parser('new', help='create a new file from template')
+    new_parser = subparsers.add_parser('new', help='create a new file from template (prints path, no editor)')
     new_parser.add_argument('file', help='filename, e.g. foo.rs')
 
     run_parser = subparsers.add_parser('run', help='execute a file')
@@ -589,13 +657,13 @@ def main() -> None:
     check_parser = subparsers.add_parser('check', help='syntax/type check a file')
     check_parser.add_argument('file')
 
-    open_parser = subparsers.add_parser('open', help='open workspace or language dir in editor')
-    open_parser.add_argument('language', nargs='?', help='python, js, ts, rust, or go')
+    open_parser = subparsers.add_parser('open', help='open workspace, language dir, or file in editor')
+    open_parser.add_argument('target', nargs='?', help='language name or filename, e.g. python or foo.rs')
 
     args = parser.parse_args()
 
     if args.command == 'init':
-        code = cmd_init()
+        code = cmd_init(yes=args.yes)
     elif args.command == 'new':
         code = cmd_new(args.file)
     elif args.command == 'run':
@@ -605,10 +673,10 @@ def main() -> None:
     elif args.command == 'check':
         code = cmd_exec(args.file, 'check')
     elif args.command == 'open':
-        code = cmd_open(args.language)
+        code = cmd_open(args.target)
     else:
         parser.print_help()
-        code = 0
+        code = EXIT_OK
 
     sys.exit(code)
 
