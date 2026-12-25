@@ -7,21 +7,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 
 /// Philosophy: Keep Things Simple and Clear
 ///
 /// This tool is designed to be predictable and reliable. It keeps one source of truth:
-/// the state file that gets created during initialization. No surprises, no silent updates.
+/// the config file at ~/.config/dotsync.json. No surprises, no silent updates.
 /// The idea is to eliminate confusion about what's installed where and what will happen next.
 ///
-/// Rather than trying to be flexible and supporting every possible workflow, this tool
-/// keeps things straightforward: initialize once, set your profile, do your work, then
-/// destroy and rebuild if you need to change things. This might sound rigid, but it actually
-/// prevents the messy situations that happen when you have half-applied configurations
-/// or conflicting setups fighting each other.
+/// The workflow is straightforward: create your config file, run `init` to clone your
+/// dotfiles and create symlinks, and run `refresh` whenever you change the config to
+/// re-sync. `destroy` removes the symlinks when you need a clean slate. This might sound
+/// rigid, but it actually prevents the messy situations that happen when you have
+/// half-applied configurations or conflicting setups fighting each other.
 ///
 /// It's built with the everyday scenario in mind: you're setting up a new machine and
 /// you want to get your dotfiles in place quickly without wondering
@@ -32,14 +31,7 @@ use std::process::Command;
 /// do it well, know what's going to happen before you run it.
 
 #[derive(Serialize, Deserialize, Debug)]
-struct History {
-    created_at: String,
-    backup: String,
-    files: Vec<String>,
-}
-
-#[derive(Serialize, Deserialize, Debug)]
-struct State {
+struct Config {
     url: String,
 
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,12 +43,6 @@ struct State {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     active_profile: Option<String>,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
-    history: Option<Vec<History>>,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
-    source_type: Option<SourceType>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -89,69 +75,61 @@ fn detect_source_type(url: &str) -> SourceType {
     SourceType::GitHttps
 }
 
-impl State {
-    const STATE_FILE_PATH: &'static str = "~/.dotsync.state.json";
-    const READONLY_PERMISSIONS: u32 = 0o444;
-    const WRITABLE_PERMISSIONS: u32 = 0o644;
+impl Config {
+    const CONFIG_FILE_PATH: &'static str = "~/.config/dotsync.json";
 
-    fn new() -> Result<State, Box<dyn std::error::Error>> {
-        State::read_state_file()
+    fn read() -> Result<Config, Box<dyn std::error::Error>> {
+        let path = expand_home(Self::CONFIG_FILE_PATH);
+        let content = fs::read_to_string(&path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                format!(
+                    "config file not found at {}. create it with your dotfiles configuration.",
+                    path.display()
+                )
+            } else {
+                format!("failed to read config file at {}: {}", path.display(), e)
+            }
+        })?;
+        let config = serde_json::from_str(&content)
+            .map_err(|e| format!("failed to parse config file at {}: {}", path.display(), e))?;
+        debug!("config file read successfully");
+        Ok(config)
     }
 
-    fn read_state_file() -> Result<State, Box<dyn std::error::Error>> {
-        let path = expand_home(Self::STATE_FILE_PATH);
-        let content = fs::read_to_string(path)?;
-        let state = serde_json::from_str(&content)?;
-        debug!("state file read successfully");
-        Ok(state)
-    }
-
-    fn set_active_profile(mut self, profile: &str) -> Self {
-        self.active_profile = Some(profile.to_owned());
-        self
-    }
-
-    fn set_source_type(mut self, source_type: SourceType) -> Self {
-        self.source_type = Some(source_type);
-        self
-    }
-
-    fn append_history(mut self, history: History) -> Self {
-        self.history.get_or_insert_with(Vec::new).push(history);
-        self
-    }
-
-    fn write_state_file(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let path = expand_home(Self::STATE_FILE_PATH);
+    fn write(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let path = expand_home(Self::CONFIG_FILE_PATH);
 
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
 
-        // make file writable before writing (in case it already exists and is readonly)
-        if path.exists() {
-            let writable = fs::Permissions::from_mode(Self::WRITABLE_PERMISSIONS);
-            fs::set_permissions(&path, writable)?;
-            debug!("state file temporarily made writable");
-        }
-
         let json = serde_json::to_string_pretty(self)?;
         fs::write(&path, json)?;
-        debug!("state file written");
-
-        // make file readonly after writing
-        let readonly = fs::Permissions::from_mode(Self::READONLY_PERMISSIONS);
-        fs::set_permissions(&path, readonly)?;
-        info!("state file written and secured as readonly");
+        debug!("config file written");
         Ok(())
     }
 
-    fn remove_file(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let state_file_path = expand_home(Self::STATE_FILE_PATH);
-        if state_file_path.exists() {
-            std::fs::remove_file(state_file_path)?;
+    /// resolve which profile to use: the requested one, else the active profile
+    /// from the config, else 'default'. falls back to 'default' if the resolved
+    /// profile does not exist. returns the resolved name and its files.
+    fn resolve_profile(&self, requested: Option<&str>) -> Result<(String, Vec<String>), String> {
+        let name = requested
+            .map(|s| s.to_owned())
+            .or_else(|| self.active_profile.clone())
+            .unwrap_or_else(|| "default".to_owned());
+
+        if let Some(files) = self.profiles.get(&name) {
+            return Ok((name, files.clone()));
         }
-        Ok(())
+
+        if name != "default" {
+            info!("profile {} not found! trying 'default' profile", name);
+            if let Some(files) = self.profiles.get("default") {
+                return Ok(("default".to_owned(), files.clone()));
+            }
+        }
+
+        Err("no 'default' profile found!".to_owned())
     }
 }
 
@@ -169,31 +147,17 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// initialize dotsync by cloning the dotfiles repository
+    /// initialize dotsync: clone the dotfiles repository and create symlinks
     ///
-    /// reads the configuration file, clones the git repository to the specified path,
-    /// and creates a state file at ~/.dotsync.state.json (marked as readonly).
-    /// this command must be run before any other commands.
+    /// reads ~/.config/dotsync.json, clones (or downloads) the repository to the
+    /// configured path, backs up existing files to a timestamped zip, and creates
+    /// symlinks for the active profile. if --profile is not given, the active
+    /// profile from the config is used (falling back to 'default').
     ///
-    /// example: dotsync init --config=./config.json
+    /// example: dotsync init --profile=default
     Init {
-        #[arg(short, long, value_name = "FILE")]
-        config: Option<std::path::PathBuf>,
-    },
-
-    /// set up dotfiles by creating symlinks and backing up existing files
-    ///
-    /// reads the state file and creates symlinks for all files in the specified profile.
-    /// before creating symlinks, existing files are backed up to a timestamped zip file.
-    /// if the specified profile is not found, falls back to 'default' profile.
-    ///
-    /// example: dotsync setup --profile=default
-    Setup {
         #[arg(short, long)]
-        profile: String,
-
-        #[arg(long)]
-        dry_run: bool,
+        profile: Option<String>,
     },
 
     /// show the current active profile and synced dotfiles
@@ -204,18 +168,20 @@ enum Commands {
     /// example: dotsync status
     Status {},
 
-    /// refresh dotfiles from the repository
+    /// re-sync symlinks from the config file
     ///
-    /// pulls latest changes from the repository and updates symlinks.
-    /// useful for keeping your dotfiles in sync across machines.
+    /// re-reads ~/.config/dotsync.json and creates symlinks for files in the
+    /// active profile, removing symlinks for files no longer in it. run this
+    /// after editing the config to apply changes.
     ///
     /// example: dotsync refresh
     Refresh {},
 
-    /// create a backup of current dotfiles
+    /// create a backup of the current dotfiles
     ///
     /// creates a timestamped zip file of all dotfiles in the active profile.
-    /// backup is saved to the configured backup_path.
+    /// backup is saved to the configured backup_path. existing files are left
+    /// in place (this does not remove them).
     ///
     /// example: dotsync backup
     Backup {},
@@ -224,7 +190,6 @@ enum Commands {
     ///
     /// removes all symlinks created by dotsync for the active profile.
     /// this does not delete your actual dotfiles, only the symlinks.
-    /// the state file is also removed after cleanup.
     ///
     /// example: dotsync destroy
     Destroy {},
@@ -332,14 +297,11 @@ fn download_and_extract_zip(url: &str, path: &PathBuf) -> Result<(), String> {
     Ok(())
 }
 
-fn init(config_path: Option<std::path::PathBuf>) -> Result<(), String> {
-    let config_path = config_path.ok_or("config file path is required")?;
+fn init(profile: Option<String>) -> Result<(), String> {
+    let mut config = Config::read().map_err(|e| e.to_string())?;
 
-    let config_content = std::fs::read_to_string(&config_path)
-        .map_err(|e| format!("failed to read config file: {}", e))?;
-
-    let config: State = serde_json::from_str(&config_content)
-        .map_err(|e| format!("failed to parse config file: {}", e))?;
+    let (profile_name, profile_files) = config.resolve_profile(profile.as_deref())?;
+    info!("profile set to {}", profile_name);
 
     let source_type = detect_source_type(&config.url);
     info!("detected source type: {}", source_type);
@@ -349,7 +311,7 @@ fn init(config_path: Option<std::path::PathBuf>) -> Result<(), String> {
     match source_type {
         SourceType::Zip => {
             info!("downloading zip from {}", config.url);
-            download_and_extract_zip(&config.url, &repo_path)
+            download_and_extract_zip(&config.url, &repo_path)?;
         }
         SourceType::GitHttps | SourceType::GitSsh => {
             if !git_is_installed() {
@@ -357,21 +319,27 @@ fn init(config_path: Option<std::path::PathBuf>) -> Result<(), String> {
             }
             let branch = config.branch.as_deref().unwrap_or("");
             info!("cloning repository from {} to {:?}", config.url, repo_path);
-            clone_repository(&config.url, branch, &repo_path)
+            clone_repository(&config.url, branch, &repo_path)?;
         }
-    }?;
+    }
 
-    let config = config.set_source_type(source_type);
+    let backup_zip = create_backup(&profile_files, &config.backup_path, true)?;
+    info!("backup completed at {:?}", backup_zip);
+
+    create_symlinks(&profile_files, &config.path)?;
+
+    config.active_profile = Some(profile_name.clone());
     config
-        .write_state_file()
-        .map_err(|e| format!("failed to write state file: {}", e))?;
+        .write()
+        .map_err(|e| format!("failed to write config file: {}", e))?;
 
+    info!("dotsync initialized with profile '{}'", profile_name);
     Ok(())
 }
 
 // TODO: implement rollback logic - if symlink creation fails midway,
 // already-created symlinks should be cleaned up to avoid orphaned state
-fn create_symlinks(files: &Vec<String>, source_dir: &str) -> Result<String, String> {
+fn create_symlinks(files: &Vec<String>, source_dir: &str) -> Result<(), String> {
     let source_path = expand_home(source_dir.trim_end_matches('/'));
 
     for file in files {
@@ -394,12 +362,10 @@ fn create_symlinks(files: &Vec<String>, source_dir: &str) -> Result<String, Stri
 
         info!("created symlink: {:?} -> {:?}", target, source);
     }
-    Ok(chrono::Local::now()
-        .format("%Y-%m-%d--%H-%M-%S")
-        .to_string())
+    Ok(())
 }
 
-fn create_backup(files: &Vec<String>, target_dir: &str) -> Result<PathBuf, String> {
+fn create_backup(files: &Vec<String>, target_dir: &str, remove_after: bool) -> Result<PathBuf, String> {
     let backup_path = expand_home(target_dir);
 
     fs::create_dir_all(&backup_path)
@@ -437,16 +403,18 @@ fn create_backup(files: &Vec<String>, target_dir: &str) -> Result<PathBuf, Strin
     zip.finish()
         .map_err(|e| format!("failed to finalize zip: {}", e))?;
 
-    for source in paths_to_remove {
-        let metadata = fs::symlink_metadata(&source)
-            .map_err(|e| format!("failed to inspect {:?}: {}", source, e))?;
-        let remove_result = if metadata.file_type().is_dir() {
-            fs::remove_dir_all(&source)
-        } else {
-            // remove_file also removes symlinks, including symlinks to directories.
-            fs::remove_file(&source)
-        };
-        remove_result.map_err(|e| format!("failed to remove {:?}: {}", source, e))?;
+    if remove_after {
+        for source in paths_to_remove {
+            let metadata = fs::symlink_metadata(&source)
+                .map_err(|e| format!("failed to inspect {:?}: {}", source, e))?;
+            let remove_result = if metadata.file_type().is_dir() {
+                fs::remove_dir_all(&source)
+            } else {
+                // remove_file also removes symlinks, including symlinks to directories.
+                fs::remove_file(&source)
+            };
+            remove_result.map_err(|e| format!("failed to remove {:?}: {}", source, e))?;
+        }
     }
 
     info!("backup created at {:?}", backup_path);
@@ -496,47 +464,15 @@ fn add_path_to_zip(
     Ok(())
 }
 
-fn setup(profile: String) -> Result<(), String> {
-    let mut state = State::new().map_err(|e| format!("failed to read state: {}", e))?;
-    state = state.set_active_profile(&profile);
-    info!("profile set to {}", profile);
-
-    let profile_files = state
-        .profiles
-        .get(&profile)
-        .or_else(|| {
-            info!("profile {} not found! trying 'default' profile", profile);
-            state.profiles.get("default")
-        })
-        .ok_or("no 'default' profile found!")?;
-
-    let backup_dir = create_backup(profile_files, &state.backup_path)?;
-    info!("backup completed at {:?}", backup_dir);
-
-    let created_at = create_symlinks(profile_files, &state.path)?;
-
-    let history = History {
-        created_at,
-        backup: backup_dir.display().to_string(),
-        files: profile_files.clone(),
-    };
-    state = state.append_history(history);
-    state
-        .write_state_file()
-        .map_err(|e| format!("failed to write state file: {}", e))?;
-
-    Ok(())
-}
-
 fn status() -> Result<(), String> {
-    let state = State::new().map_err(|e| format!("failed to read state: {}", e))?;
+    let config = Config::read().map_err(|e| e.to_string())?;
 
-    match &state.active_profile {
+    match &config.active_profile {
         Some(profile) => {
             println!("active profile: {}", profile);
             println!();
 
-            if let Some(files) = state.profiles.get(profile) {
+            if let Some(files) = config.profiles.get(profile) {
                 println!("synced dotfiles ({}):", files.len());
                 for file in files {
                     let status = if expand_home(file).is_symlink() {
@@ -552,7 +488,7 @@ fn status() -> Result<(), String> {
         }
         None => {
             println!("no active profile set.");
-            println!("run 'dotsync setup --profile=<name>' first.")
+            println!("run 'dotsync init' first.")
         }
     }
 
@@ -560,11 +496,11 @@ fn status() -> Result<(), String> {
 }
 
 fn destroy() -> Result<(), String> {
-    let state = State::new().map_err(|e| format!("failed to read state: {}", e))?;
-    match &state.active_profile {
+    let config = Config::read().map_err(|e| e.to_string())?;
+    match &config.active_profile {
         Some(profile) => {
             println!("active profile: {}", profile);
-            if let Some(files) = state.profiles.get(profile) {
+            if let Some(files) = config.profiles.get(profile) {
                 for file in files {
                     match std::fs::remove_file(expand_home(file)) {
                         Ok(_) => println!("removed {}", file),
@@ -579,9 +515,76 @@ fn destroy() -> Result<(), String> {
             println!("no active profile set.");
         }
     }
-    state
-        .remove_file()
-        .map_err(|e| format!("failed to remove state file: {}", e))?;
+    Ok(())
+}
+
+fn refresh() -> Result<(), String> {
+    let config = Config::read().map_err(|e| e.to_string())?;
+
+    let (profile_name, profile_files) = config.resolve_profile(None)?;
+    info!("refreshing with profile '{}'", profile_name);
+
+    let source_path = expand_home(&config.path);
+
+    // remove symlinks that are no longer in the config
+    for file in &profile_files {
+        let target = expand_home(file);
+        if target.is_symlink() {
+            // check if the symlink target still exists in the source repo
+            let source = source_path.join(file);
+            if !source.exists() {
+                std::fs::remove_file(&target)
+                    .map_err(|e| format!("failed to remove stale symlink {:?}: {}", target, e))?;
+                info!("removed stale symlink: {:?}", target);
+            }
+        }
+    }
+
+    // create symlinks for files that exist in the source repo
+    for file in &profile_files {
+        let source = source_path.join(file);
+        let target = expand_home(file);
+
+        if !source.exists() {
+            eprintln!("warning: {} not found in {}, skipping", file, config.path);
+            continue;
+        }
+
+        if target.is_symlink() {
+            // already symlinked, skip
+            continue;
+        }
+
+        if target.exists() {
+            eprintln!("warning: {} already exists and is not a symlink, skipping", file);
+            continue;
+        }
+
+        if let Some(parent) = target.parent()
+            && !parent.exists()
+        {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create directory {:?}: {}", parent, e))?;
+        }
+
+        std::os::unix::fs::symlink(&source, &target)
+            .map_err(|e| format!("failed to create symlink {:?} -> {:?}: {}", source, target, e))?;
+        info!("created symlink: {:?} -> {:?}", target, source);
+    }
+
+    info!("refresh complete for profile '{}'", profile_name);
+    Ok(())
+}
+
+fn backup() -> Result<(), String> {
+    let config = Config::read().map_err(|e| e.to_string())?;
+
+    let (profile_name, profile_files) = config.resolve_profile(None)?;
+    info!("backing up profile '{}'", profile_name);
+
+    let backup_zip = create_backup(&profile_files, &config.backup_path, false)?;
+    info!("backup created at {:?}", backup_zip);
+
     Ok(())
 }
 
@@ -591,15 +594,11 @@ fn main() {
     let cli = Args::parse();
 
     let result: Result<(), String> = match cli.command {
-        Commands::Init { config } => init(config),
-        Commands::Setup { profile, .. } => setup(profile),
+        Commands::Init { profile } => init(profile),
         Commands::Status {} => status(),
         Commands::Destroy {} => destroy(),
-        Commands::Refresh {} => Ok(()),
-        Commands::Backup {} => {
-            info!("Backup command");
-            Ok(())
-        }
+        Commands::Refresh {} => refresh(),
+        Commands::Backup {} => backup(),
     };
 
     if let Err(e) = result {
