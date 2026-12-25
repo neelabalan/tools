@@ -4,23 +4,26 @@ import datetime
 import pathlib
 import re
 
+from _utils import EXIT_ERROR
+from _utils import EXIT_OK
+
 
 class Plugin:
     def __init__(self, ctx: dict):
         self.ctx = ctx
 
-    def run(self) -> None:
+    def run(self) -> int:
         notes_dir = pathlib.Path(self.ctx['notes_dir'])
 
         if not notes_dir.exists():
             print('notes directory does not exist')
-            return
+            return EXIT_ERROR
 
         markdown_files = list(notes_dir.rglob('*.md'))
 
         if not markdown_files:
             print('no markdown files found')
-            return
+            return EXIT_OK
 
         total_words = 0
         all_tags: set[str] = set()
@@ -57,6 +60,7 @@ class Plugin:
                 print(f'  Tags: {", ".join(sorted_tags)}')
             else:
                 print(f'  Top tags: {", ".join(sorted_tags[:10])}...')
+        return EXIT_OK
 
     def _count_words_in_file(self, file_path: pathlib.Path) -> int:
         try:
@@ -87,12 +91,12 @@ def register(parser) -> None:
     pass
 
 
-def run(ctx: dict) -> None:
-    Plugin(ctx).run()
+def run(ctx: dict) -> int:
+    return Plugin(ctx).run()
 
 
 if __name__ == '__main__':
     import json
     import sys
 
-    run(json.load(sys.stdin))
+    sys.exit(run(json.load(sys.stdin)))

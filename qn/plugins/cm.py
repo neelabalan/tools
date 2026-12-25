@@ -1,12 +1,16 @@
 """command manager - bookmark and fzf-pick shell commands (markdown is source of truth)"""
 
 import dataclasses
+import json
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
 
+from _utils import EXIT_ERROR
+from _utils import EXIT_OK
+from _utils import EXIT_USAGE
 from _utils import open_in_editor
 
 DELIMTER = '\x1f'
@@ -38,23 +42,27 @@ class Plugin:
     def __init__(self, ctx: dict):
         self.ctx = ctx
 
-    def run(self) -> None:
+    def run(self) -> int:
         args = self.ctx['args']
         command_file = self._command_file()
 
         match args.get('cm_command'):
             case 'new':
-                self._new(command_file, args)
+                return self._new(command_file, args)
+            case 'list':
+                return self._list(command_file, args)
             case 'add':
-                self._add(command_file)
+                return self._add(command_file)
             case 'edit':
-                open_in_editor(self.ctx, command_file)
+                return open_in_editor(self.ctx, command_file)
             case 'where':
                 print(command_file)
+                return EXIT_OK
             case 'pick' | None:
-                self._pick(command_file)
+                return self._pick(command_file)
             case _:
-                print('usage: qn cm {new,add,edit,where,pick}')
+                print('usage: qn cm {new,list,add,edit,where,pick}')
+                return EXIT_USAGE
 
     def _command_file(self) -> pathlib.Path:
         notes_dir = pathlib.Path(self.ctx['notes_dir'])
@@ -119,45 +127,84 @@ class Plugin:
                 entries.append(entry)
         return entries
 
-    def _new(self, command_file: pathlib.Path, args: dict) -> None:
+    def _new(self, command_file: pathlib.Path, args: dict) -> int:
         command_text = args.get('command_text') or _prompt('command: ').strip()
         if not command_text:
             print('no command given, aborting')
-            return
+            return EXIT_ERROR
         tags = args.get('tag') or [t for t in _prompt('tag (comma separated): ').strip().split(',') if t.strip()]
         description = args.get('description', '') or _prompt('description: ').strip()
         self._append_entry(command_file, command_text, tags, description)
+        return EXIT_OK
 
-    def _add(self, command_file: pathlib.Path) -> None:
+    def _list(self, command_file: pathlib.Path, args: dict) -> int:
+        entries: list[CommandEntry] = []
+        if command_file.exists():
+            entries = self.parse_commands(command_file.read_text(encoding='utf-8', errors='ignore'))
+
+        tag = args.get('tag')
+        if tag:
+            entries = [e for e in entries if tag in e.tags]
+
+        query = (args.get('query') or '').lower()
+        if query:
+            entries = [
+                e
+                for e in entries
+                if query in e.command.lower()
+                or query in e.description.lower()
+                or any(query in t.lower() for t in e.tags)
+            ]
+
+        if args.get('json'):
+            payload = [{'command': e.command, 'tags': list(e.tags), 'description': e.description} for e in entries]
+            print(json.dumps(payload, indent=2))
+            return EXIT_OK
+
+        if not entries:
+            print('no commands found')
+            return EXIT_OK
+
+        for entry in entries:
+            print(entry.command)
+            if entry.tags:
+                print('  tags: ' + ' '.join(f'#{t}' for t in entry.tags))
+            if entry.description:
+                print(f'  description: {entry.description}')
+            print()
+        return EXIT_OK
+
+    def _add(self, command_file: pathlib.Path) -> int:
         if shutil.which('fzf') is None:
             print('fzf is required for "add"')
-            return
+            return EXIT_ERROR
 
         history_lines = self._shell_history()
         if not history_lines:
             print('no shell history found')
-            return
+            return EXIT_ERROR
 
         result = subprocess.run(['fzf'], input='\n'.join(history_lines), capture_output=True, text=True)
         command_text = result.stdout.strip()
         if not command_text:
-            return
+            return EXIT_OK
         tags = [t.strip() for t in _prompt('tag (comma separated): ').strip().split(',') if t.strip()]
         description = _prompt('description: ').strip()
         self._append_entry(command_file, command_text, tags, description)
+        return EXIT_OK
 
-    def _pick(self, command_file: pathlib.Path) -> None:
+    def _pick(self, command_file: pathlib.Path) -> int:
         if shutil.which('fzf') is None:
             print('fzf is required for "pick"')
-            return
+            return EXIT_ERROR
         if not command_file.exists():
             print(f'no command file at {command_file}')
-            return
+            return EXIT_ERROR
 
         entries = self.parse_commands(command_file.read_text(encoding='utf-8', errors='ignore'))
         if not entries:
             print('no commands saved yet')
-            return
+            return EXIT_ERROR
 
         fzf_input = []
         command_map = {}
@@ -175,20 +222,22 @@ class Plugin:
         ]
         result = subprocess.run(fzf_command, input='\n'.join(fzf_input), capture_output=True, text=True)
         if result.returncode != 0 or not result.stdout.strip():
-            return
+            return EXIT_OK
         command_text = result.stdout.strip().split(DELIMTER)[0]
         if command_text:
             print(command_text)
+        return EXIT_OK
 
     def _shell_history(self) -> list[str]:
-        for history_file in (pathlib.Path.home() / '.bash_history',):
+        history_files = (pathlib.Path.home() / '.bash_history', pathlib.Path.home() / '.zsh_history')
+        lines: list[str] = []
+        for history_file in history_files:
             try:
-                lines = history_file.read_text(encoding='utf-8', errors='ignore').splitlines()
+                lines.extend(history_file.read_text(encoding='utf-8', errors='ignore').splitlines())
             except OSError:
                 continue
-            cleaned = (re.sub(r'^: \d+:\d+;', '', line) for line in lines)  # strip zsh history timestamps
-            return list(dict.fromkeys(reversed(list(cleaned))))
-        return []
+        cleaned = (re.sub(r'^: \d+:\d+;', '', line) for line in lines)  # strip zsh history timestamps
+        return list(dict.fromkeys(reversed(list(cleaned))))
 
     def _append_entry(self, command_file: pathlib.Path, command_text: str, tags: list[str], description: str) -> None:
         command_file.parent.mkdir(parents=True, exist_ok=True)
@@ -225,18 +274,23 @@ def register(parser) -> None:
     new_parser.add_argument('--tag', action='append', default=[])
     new_parser.add_argument('--description', default='')
 
+    list_parser = subparsers.add_parser('list', help='list saved commands (filter by tag/query, or output JSON)')
+    list_parser.add_argument('--tag', help='only commands with this tag')
+    list_parser.add_argument('--query', help='case-insensitive substring filter (command, tags, description)')
+    list_parser.add_argument('--json', action='store_true', help='output as JSON')
+
     subparsers.add_parser('add', help='pick a command from shell history and append it')
     subparsers.add_parser('edit', help='open commands.md in the editor')
     subparsers.add_parser('where', help='print the path to commands.md')
     subparsers.add_parser('pick', help='fzf-pick a saved command and print it (pipe into a shell wrapper)')
 
 
-def run(ctx: dict) -> None:
-    Plugin(ctx).run()
+def run(ctx: dict) -> int:
+    return Plugin(ctx).run()
 
 
 if __name__ == '__main__':
     import json
     import sys
 
-    run(json.load(sys.stdin))
+    sys.exit(run(json.load(sys.stdin)))

@@ -10,19 +10,18 @@ class Plugin:
     def __init__(self, ctx: dict):
         self.ctx = ctx
 
-    def run(self) -> None:
+    def run(self) -> int:
         args = self.ctx['args']
         command = args.get('journ_command') or 'daily'
 
         if command == 'weekly':
             week_offset = {'previous': -1, 'next': 1}.get(args.get('weekly_command'), 0)
-            self._create_weekly_note(week_offset)
-        elif command == 'monthly':
-            self._create_monthly_note()
-        else:
-            self._create_daily_note()
+            return self._create_weekly_note(week_offset)
+        if command == 'monthly':
+            return self._create_monthly_note()
+        return self._create_daily_note()
 
-    def _create_daily_note(self) -> None:
+    def _create_daily_note(self) -> int:
         notes_dir = pathlib.Path(self.ctx['notes_dir'])
         today = datetime.date.today()
         daily_path = notes_dir / 'daily' / f'{today.strftime("%Y%m%d")}.md'
@@ -30,9 +29,9 @@ class Plugin:
         daily_path.parent.mkdir(parents=True, exist_ok=True)
         daily_path.touch()
 
-        open_in_editor(self.ctx, daily_path, also_open_directory=True)
+        return open_in_editor(self.ctx, daily_path, also_open_directory=True)
 
-    def _create_weekly_note(self, week_offset: int = 0) -> None:
+    def _create_weekly_note(self, week_offset: int = 0) -> int:
         notes_dir = pathlib.Path(self.ctx['notes_dir'])
         today = datetime.date.today()
         target_date = today + datetime.timedelta(weeks=week_offset)
@@ -46,9 +45,9 @@ class Plugin:
         weekly_path = weekly_dir / weekly_filename
         weekly_path.touch()
 
-        open_in_editor(self.ctx, weekly_path, also_open_directory=True)
+        return open_in_editor(self.ctx, weekly_path, also_open_directory=True)
 
-    def _create_monthly_note(self) -> None:
+    def _create_monthly_note(self) -> int:
         notes_dir = pathlib.Path(self.ctx['notes_dir'])
         today = datetime.date.today()
         monthly_path = notes_dir / 'monthly' / f'{today.strftime("%Y%m")}.md'
@@ -56,7 +55,7 @@ class Plugin:
         monthly_path.parent.mkdir(parents=True, exist_ok=True)
         monthly_path.touch()
 
-        open_in_editor(self.ctx, monthly_path, also_open_directory=True)
+        return open_in_editor(self.ctx, monthly_path, also_open_directory=True)
 
 
 def register(parser) -> None:
@@ -73,12 +72,12 @@ def register(parser) -> None:
     subparsers.add_parser('monthly', help='create/open monthly note')
 
 
-def run(ctx: dict) -> None:
-    Plugin(ctx).run()
+def run(ctx: dict) -> int:
+    return Plugin(ctx).run()
 
 
 if __name__ == '__main__':
     import json
     import sys
 
-    run(json.load(sys.stdin))
+    sys.exit(run(json.load(sys.stdin)))
