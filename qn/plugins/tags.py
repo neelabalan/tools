@@ -29,8 +29,9 @@ class Plugin:
         if self.ctx['args'].get('plain'):
             print('\n'.join(sorted(counts, key=str.lower)))
         else:
+            width = max(len(tag) for tag in counts)
             for tag, count in sorted(counts.items(), key=lambda item: (-item[1], item[0].lower())):
-                print(f'{tag}\t{count}')
+                print(f'{tag:<{width}}\t{count}')
         return EXIT_OK
 
 
