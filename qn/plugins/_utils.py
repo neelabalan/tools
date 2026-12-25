@@ -1,6 +1,7 @@
 # shared helpers for qn plugins. files starting with "_" are helper modules, not plugins.
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -8,6 +9,12 @@ import sys
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_USAGE = 2
+
+
+URL_RE = re.compile(r'https?://\S+')
+
+def extract_tags(content: str) -> set[str]:
+    return set(re.findall(r'#(\w+)', URL_RE.sub(' ', content)))
 
 
 def expand_path(path_str: str) -> pathlib.Path:

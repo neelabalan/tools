@@ -1,9 +1,9 @@
 """print all unique tags in notes"""
 
 import pathlib
-import re
 
 from _utils import EXIT_OK
+from _utils import extract_tags
 
 
 class Plugin:
@@ -17,7 +17,7 @@ class Plugin:
         for file_path in markdown_files:
             try:
                 content = file_path.read_text(encoding='utf-8', errors='ignore')
-                all_tags.update(re.findall(r'#(\w+)', content))
+                all_tags.update(extract_tags(content))
             except OSError:
                 continue
         if all_tags:
