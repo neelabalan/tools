@@ -231,14 +231,13 @@ enum Commands {
 }
 
 fn expand_home(path: &str) -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     if let Some(rest) = path.strip_prefix("~") {
-        PathBuf::from(format!(
-            "{}{}",
-            std::env::var("HOME").unwrap_or_else(|_| ".".to_string()),
-            rest
-        ))
-    } else {
+        PathBuf::from(format!("{}{}", home, rest))
+    } else if path.starts_with('/') {
         PathBuf::from(path)
+    } else {
+        PathBuf::from(home).join(path)
     }
 }
 
@@ -376,8 +375,8 @@ fn create_symlinks(files: &Vec<String>, source_dir: &str) -> Result<String, Stri
     let source_path = expand_home(source_dir.trim_end_matches('/'));
 
     for file in files {
-        let target = PathBuf::from(file);
-        let source = source_path.join(&target);
+        let source = source_path.join(file);
+        let target = expand_home(file);
 
         if let Some(parent) = target.parent()
             && !parent.exists()
@@ -419,7 +418,7 @@ fn create_backup(files: &Vec<String>, target_dir: &str) -> Result<PathBuf, Strin
     let mut paths_to_remove = Vec::new();
 
     for file in files {
-        let source = PathBuf::from(file);
+        let source = expand_home(file);
 
         match fs::symlink_metadata(&source) {
             Ok(_) => {}
