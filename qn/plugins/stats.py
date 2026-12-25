@@ -6,6 +6,7 @@ import re
 
 from _utils import EXIT_ERROR
 from _utils import EXIT_OK
+from _utils import extract_tags
 
 
 class Plugin:
@@ -73,7 +74,7 @@ class Plugin:
     def _extract_tags_from_file(self, file_path: pathlib.Path) -> set[str]:
         try:
             content = file_path.read_text(encoding='utf-8', errors='ignore')
-            return set(re.findall(r'#(\w+)', content))
+            return extract_tags(content)
         except OSError:
             return set()
 
