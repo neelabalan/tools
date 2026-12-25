@@ -1,9 +1,11 @@
-"""print all unique tags in notes"""
+"""print tag usage counts as TSV, or plain tag list with --plain"""
 
+import collections
 import pathlib
+import sys
 
 from _utils import EXIT_OK
-from _utils import extract_tags
+from _utils import count_tags
 
 
 class Plugin:
@@ -12,24 +14,28 @@ class Plugin:
 
     def run(self) -> int:
         notes_dir = pathlib.Path(self.ctx['notes_dir'])
-        markdown_files = list(notes_dir.rglob('*.md'))
-        all_tags = set()
-        for file_path in markdown_files:
+        counts: collections.Counter[str] = collections.Counter()
+        for file_path in notes_dir.rglob('*.md'):
             try:
                 content = file_path.read_text(encoding='utf-8', errors='ignore')
-                all_tags.update(extract_tags(content))
             except OSError:
                 continue
-        if all_tags:
-            print('unique tags:')
-            print('\n'.join(sorted(all_tags, key=str.lower)))
+            counts.update(count_tags(content))
+
+        if not counts:
+            print('no tags found.', file=sys.stderr)
+            return EXIT_OK
+
+        if self.ctx['args'].get('plain'):
+            print('\n'.join(sorted(counts, key=str.lower)))
         else:
-            print('no tags found.')
+            for tag, count in sorted(counts.items(), key=lambda item: (-item[1], item[0].lower())):
+                print(f'{tag}\t{count}')
         return EXIT_OK
 
 
 def register(parser) -> None:
-    pass
+    parser.add_argument('--plain', action='store_true', help='print tags without counts')
 
 
 def run(ctx: dict) -> int:
@@ -38,6 +44,5 @@ def run(ctx: dict) -> int:
 
 if __name__ == '__main__':
     import json
-    import sys
 
     sys.exit(run(json.load(sys.stdin)))

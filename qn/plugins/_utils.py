@@ -1,4 +1,5 @@
 # shared helpers for qn plugins. files starting with "_" are helper modules, not plugins.
+import collections
 import json
 import pathlib
 import re
@@ -15,6 +16,10 @@ URL_RE = re.compile(r'https?://\S+')
 
 def extract_tags(content: str) -> set[str]:
     return set(re.findall(r'#(\w+)', URL_RE.sub(' ', content)))
+
+
+def count_tags(content: str) -> collections.Counter[str]:
+    return collections.Counter(re.findall(r'#(\w+)', URL_RE.sub(' ', content)))
 
 
 def expand_path(path_str: str) -> pathlib.Path:
