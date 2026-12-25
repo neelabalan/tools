@@ -556,8 +556,20 @@ fn refresh() -> Result<(), String> {
         }
 
         if target.exists() {
-            eprintln!("warning: {} already exists and is not a symlink, skipping", file);
-            continue;
+            // backup existing file before replacing with symlink
+            info!("backing up existing file: {}", file);
+            let backup_path = expand_home(&config.backup_path);
+            fs::create_dir_all(&backup_path)
+                .map_err(|e| format!("failed to create backup directory: {}", e))?;
+            
+            let timestamp = chrono::Local::now().format("%Y%m%d%H%M%S");
+            let backup_file = backup_path.join(format!("{}.backup.{}", file.trim_start_matches('.'), timestamp));
+            
+            fs::copy(&target, &backup_file)
+                .map_err(|e| format!("failed to backup {}: {}", file, e))?;
+            
+            fs::remove_file(&target)
+                .map_err(|e| format!("failed to remove existing {}: {}", file, e))?;
         }
 
         if let Some(parent) = target.parent()
