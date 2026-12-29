@@ -521,6 +521,7 @@ class DockerfileBuilder:
             && chmod 0440 /etc/sudoers.d/$USERNAME \\
             && usermod -aG wheel $USERNAME \\
             && mkdir -p /home/$USERNAME/.local/bin /home/$USERNAME/.config \\
+            && chown -R $USERNAME:$USERNAME /home/$USERNAME \\
             && chmod 750 /home/$USERNAME
 
         USER $USERNAME
