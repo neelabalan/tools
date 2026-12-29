@@ -770,7 +770,8 @@ class DevContainerManager:
         cmd.append(image_name)
         # Use custom command from profile if specified, otherwise default to bash
         command = docker_config.get('command', 'bash')
-        cmd.append(command)
+        # Wrap command in shell to enable variable expansion and argument parsing
+        cmd.extend(['/bin/bash', '-c', command])
         logger.info(f'starting container: {" ".join(cmd)}')
 
         # replace the current python process with container engine - this exits Python
