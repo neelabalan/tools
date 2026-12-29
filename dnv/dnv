@@ -171,6 +171,8 @@ def _load_profile(node: kdl.Node) -> dict[str, typing.Any]:
                 profile.setdefault('volumes', []).append(dict(child.props))
             case 'working-directory':
                 profile['working_directory'] = child.args[0]
+            case 'command':
+                profile['command'] = child.args[0]
             case 'run_args':
                 # one line per group of extra engine args, space-separated:
                 #   run_args "--device /dev/kvm --privileged"
@@ -766,7 +768,9 @@ class DevContainerManager:
             cmd.append(arg)
 
         cmd.append(image_name)
-        cmd.append('bash')
+        # Use custom command from profile if specified, otherwise default to bash
+        command = docker_config.get('command', 'bash')
+        cmd.append(command)
         logger.info(f'starting container: {" ".join(cmd)}')
 
         # replace the current python process with container engine - this exits Python
