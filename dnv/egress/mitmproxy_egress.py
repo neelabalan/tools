@@ -10,9 +10,12 @@ import argparse
 import json
 import os
 import pathlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field
 
-from mitmproxy import ctx, http
+import mitmproxy
+import mitmproxy.ctx
+import mitmproxy.http
 
 
 @dataclass
@@ -26,16 +29,16 @@ class EgressFilter:
         path = pathlib.Path(allowlist_path)
 
         if not path.exists():
-            ctx.log.error(f'Allowlist file not found: {allowlist_path}')
+            mitmproxy.ctx.log.error(f'Allowlist file not found: {allowlist_path}')
             return
 
         try:
             with open(path) as f:
                 data = json.load(f)
                 self.allowlist = set(data.get('allowed_domains', []))
-            ctx.log.info(f'Loaded {len(self.allowlist)} allowlist entries from {allowlist_path}')
+            mitmproxy.ctx.log.info(f'Loaded {len(self.allowlist)} allowlist entries from {allowlist_path}')
         except (json.JSONDecodeError, OSError) as e:
-            ctx.log.error(f'Failed to load allowlist: {e}')
+            mitmproxy.ctx.log.error(f'Failed to load allowlist: {e}')
 
     def is_allowed(self, host: str) -> bool:
         host = host.lower()
@@ -51,7 +54,7 @@ class EgressFilter:
 
         return False
 
-    def request(self, flow: http.HTTPFlow) -> None:
+    def request(self, flow: mitmproxy.http.HTTPFlow) -> None:
         self.request_count += 1
         host = flow.request.host
         method = flow.request.method
@@ -59,23 +62,23 @@ class EgressFilter:
 
         if not self.is_allowed(host):
             self.block_count += 1
-            ctx.log.warn(f'BLOCKED [{self.block_count}/{self.request_count}] {method} {host}{path}')
-            flow.response = http.Response.make(
+            mitmproxy.ctx.log.warn(f'BLOCKED [{self.block_count}/{self.request_count}] {method} {host}{path}')
+            flow.response = mitmproxy.http.Response.make(
                 403,
                 b'Egress blocked by dnv policy\n',
                 {'Content-Type': 'text/plain'},
             )
         else:
-            ctx.log.info(f'ALLOWED [{self.request_count}] {method} {host}{path}')
+            mitmproxy.ctx.log.info(f'ALLOWED [{self.request_count}] {method} {host}{path}')
 
-    def response(self, flow: http.HTTPFlow) -> None:
+    def response(self, flow: mitmproxy.http.HTTPFlow) -> None:
         if flow.response is not None:
-            ctx.log.info(
+            mitmproxy.ctx.log.info(
                 f'RESPONSE {flow.response.status_code} from {flow.request.host} ({len(flow.response.content)} bytes)'
             )
 
-    def error(self, flow: http.HTTPFlow) -> None:
-        ctx.log.error(f'ERROR connecting to {flow.request.host}: {flow.error.reply}')
+    def error(self, flow: mitmproxy.http.HTTPFlow) -> None:
+        mitmproxy.ctx.log.error(f'ERROR connecting to {flow.request.host}: {flow.error.reply}')
 
 
 addons = [EgressFilter()]
