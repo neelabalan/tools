@@ -2,7 +2,7 @@
 # /// script
 # requires-python = "==3.13.*"
 # dependencies = [
-#     "mitmproxy==10.4.2",
+#     "mitmproxy==12.3.1",
 # ]
 # ///
 
