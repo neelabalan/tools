@@ -1,0 +1,28 @@
+{
+  "allowed_domains": [
+    "registry.npmjs.org",
+    "index.crates.io",
+    "static.crates.io",
+    "static.rust-lang.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "github.com",
+    "*.github.com",
+    "*.githubusercontent.com",
+    "sh.rustup.rs",
+    "nodejs.org",
+    "*.nodejs.org",
+    "objects.githubusercontent.com",
+    "raw.githubusercontent.com",
+    "codeload.github.com",
+    "api.github.com"
+  ],
+  "_comment": {
+    "npm": "registry.npmjs.org - Node.js package registry",
+    "cargo": "index.crates.io, static.crates.io - Rust package registry",
+    "rust": "static.rust-lang.org, sh.rustup.rs - Rust toolchain",
+    "python": "pypi.org, files.pythonhosted.org - Python package registry",
+    "github": "*.github.com, *.githubusercontent.com - GitHub and raw content",
+    "node": "nodejs.org, *.nodejs.org - Node.js runtime downloads"
+  }
+}

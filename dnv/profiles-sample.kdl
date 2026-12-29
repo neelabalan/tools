@@ -1,0 +1,59 @@
+// Sample dnv profiles for agent egress isolation
+//
+// Add these profiles to your dnv.kdl config file.
+//
+// Prerequisites:
+//   1. Create an internal network (no external access):
+//      podman network create --internal agent-internal
+//
+//   2. The egress-proxy profile runs mitmproxy as a forward proxy
+//   3. The agents profile is isolated on the internal network and
+//      routes all egress through the proxy
+
+// Egress filtering forward proxy (sidecar for agent containers)
+//
+// This profile runs mitmproxy as a forward proxy that:
+//   - Blocks all egress except to allowlisted domains
+//   - Logs all requests for audit
+//   - Listens on port 8080
+//
+// Note: The container command needs to be set to run the mitmproxy script.
+// This may require modifications to the dnv tool to support custom commands,
+// or the integration code can handle this when spinning up the sidecar.
+profile "egress-proxy" distro="alma" arch="x86_64" user="blue" {
+    // Network: internal (for agent) + bridge (for external egress)
+    // Port: expose 8080 for the proxy
+    run_args "--network agent-internal --network bridge -p 8080:8080"
+
+    // Mount the mitmproxy script and allowlist config
+    volume source="~/code/neelabalan/tools/dnv/mitmproxy-egress.py" target="/opt/dnv/mitmproxy-egress.py" mode="ro"
+    volume source="~/code/neelabalan/tools/dnv/allowlist.json" target="/etc/dnv/allowlist.json" mode="ro"
+
+    // Python and uv for running the mitmproxy script
+    packages "python" "uv"
+}
+
+// Agent container with egress isolation
+//
+// Changes from the original agents profile:
+//   - Removed --network ai-net (belongs to gateway, not agent)
+//   - Added --network agent-internal (isolated network, no direct egress)
+//   - Added HTTP_PROXY/HTTPS_PROXY env vars to route through proxy
+//
+// The agent cannot reach host/LAN/VPN services directly.
+// All egress goes through the egress-proxy sidecar, which enforces
+// the allowlist and logs requests.
+profile "agents" distro="alma" arch="x86_64" user="blue" {
+    // Isolated network + proxy routing
+    run_args "--network agent-internal -e HTTP_PROXY=http://egress-proxy:8080 -e HTTPS_PROXY=http://egress-proxy:8080 -e http_proxy=http://egress-proxy:8080 -e https_proxy=http://egress-proxy:8080"
+
+    volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
+
+    packages "python" "node" "rust" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
+        "ranger" "ssh" "dotfiles" "pi" "opencode"
+}
+
+// Note: The ai-net network for llama-cpp should be used by a separate
+// gateway profile (not shown here). The gateway connects to ai-net and
+// forwards requests to llama-cpp on the host. The agent connects to the
+// gateway, not directly to ai-net.
