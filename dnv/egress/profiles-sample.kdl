@@ -1,0 +1,13 @@
+profile "egress-proxy" distro="alma" arch="x86_64" user="blue" {
+    run_args "--network agent-internal --network bridge -p 8080:8080"
+    volume source="~/code/neelabalan/tools/dnv/egress/mitmproxy-egress.py" target="/opt/dnv/mitmproxy-egress.py" mode="ro"
+    volume source="~/code/neelabalan/tools/dnv/egress/allowlist.json" target="/etc/dnv/allowlist.json" mode="ro"
+    packages "python" "uv"
+}
+
+profile "agents" distro="alma" arch="x86_64" user="blue" {
+    run_args "--network agent-internal -e HTTP_PROXY=http://egress-proxy:8080 -e HTTPS_PROXY=http://egress-proxy:8080 -e http_proxy=http://egress-proxy:8080 -e https_proxy=http://egress-proxy:8080"
+    volume source="~/.ssh" target="/home/blue/.ssh" mode="ro"
+    packages "python" "node" "rust" "neovim" "starship" "fzf" "ripgrep" "tokei" "eza" \
+        "ranger" "ssh" "dotfiles" "pi" "opencode"
+}

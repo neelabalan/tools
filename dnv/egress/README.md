@@ -35,37 +35,6 @@ Sample dnv profiles showing how to configure:
 - **egress-proxy**: Sidecar container running mitmproxy
 - **agents**: Isolated agent container routing egress through the proxy
 
-## Setup
-
-### 1. Create Internal Network
-```bash
-podman network create --internal agent-internal
-```
-
-The `--internal` flag creates a network with no gateway, preventing direct egress to host/LAN/VPN.
-
-### 2. Add Profiles to dnv.kdl
-Copy the profiles from `profiles-sample.kdl` to your `~/.config/dnv.kdl` (or `~/code/neelabalan/dotfiles/.config/dnv.kdl`).
-
-### 3. Start the Proxy Sidecar
-```bash
-dnv spin --profile egress-proxy --name egress-proxy
-```
-
-**Note:** The dnv tool currently starts containers with `bash`. To run the mitmproxy script, you'll need to either:
-- Modify the dnv tool to support custom commands
-- Use the integration code to override the command when spinning up the sidecar
-
-### 4. Start the Agent Container
-```bash
-dnv spin --profile agents --name agent
-```
-
-The agent container will:
-- Run on the isolated `agent-internal` network (no direct egress)
-- Route all HTTP/HTTPS traffic through the proxy via environment variables
-- Be unable to reach host/LAN/VPN services directly
-
 ## Architecture
 
 ```
