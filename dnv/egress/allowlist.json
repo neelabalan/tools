@@ -1,5 +1,6 @@
 {
   "allowed_domains": [
+    "llama-server",
     "registry.npmjs.org",
     "index.crates.io",
     "static.crates.io",
