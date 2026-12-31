@@ -171,6 +171,8 @@ def _load_profile(node: kdl.Node) -> dict[str, typing.Any]:
                 profile.setdefault('volumes', []).append(dict(child.props))
             case 'working-directory':
                 profile['working_directory'] = child.args[0]
+            case 'command':
+                profile['command'] = child.args[0]
             case 'run_args':
                 # one line per group of extra engine args, space-separated:
                 #   run_args "--device /dev/kvm --privileged"
@@ -516,7 +518,11 @@ class DockerfileBuilder:
         RUN groupadd --gid $USER_GID $USERNAME \\
             && useradd --uid $USER_UID --gid $USER_GID -m $USERNAME \\
             && echo $USERNAME ALL=\\(root\\) NOPASSWD:ALL > /etc/sudoers.d/$USERNAME \\
-            && chmod 0440 /etc/sudoers.d/$USERNAME
+            && chmod 0440 /etc/sudoers.d/$USERNAME \\
+            && usermod -aG wheel $USERNAME \\
+            && mkdir -p /home/$USERNAME/.local/bin /home/$USERNAME/.config \\
+            && chown -R $USERNAME:$USERNAME /home/$USERNAME \\
+            && chmod 750 /home/$USERNAME
 
         USER $USERNAME
 
@@ -529,6 +535,8 @@ class DockerfileBuilder:
         # SecretsUsedInArgOrEnv: Do not use ARG or ENV instructions for sensitive data
         ARG PASSWORD=admin
         RUN echo "${USERNAME}:${PASSWORD}" | sudo chpasswd
+
+        CMD <$>command
     """)
 
     def __init__(self, config: DevEnvironmentConfig) -> None:
@@ -539,6 +547,8 @@ class DockerfileBuilder:
     def _setup_docker_template(self) -> DockerfileTemplate:
         base_template = DockerfileTemplate(textwrap.dedent(self.DOCKERFILE_BASE_TEMPLATE).strip())
         cfg = self.config.current_distro_config
+        profile_data = self.config.get_profile_data()
+        command = profile_data.get('command', 'bash')
 
         return DockerfileTemplate(
             base_template.safe_substitute(
@@ -548,6 +558,7 @@ class DockerfileBuilder:
                 install_base=cfg.install_nosudo('sudo', *cfg.base_packages()),
                 username=self.config.username,
                 workdir='/home/$USERNAME',
+                command=command,
             )
         )
 
@@ -766,7 +777,7 @@ class DevContainerManager:
             cmd.append(arg)
 
         cmd.append(image_name)
-        cmd.append('bash')
+        # Command is now set in Dockerfile CMD, no need to pass at runtime
         logger.info(f'starting container: {" ".join(cmd)}')
 
         # replace the current python process with container engine - this exits Python

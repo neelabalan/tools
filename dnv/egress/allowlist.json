@@ -1,0 +1,21 @@
+{
+  "allowed_domains": [
+    "llama-server",
+    "registry.npmjs.org",
+    "index.crates.io",
+    "static.crates.io",
+    "static.rust-lang.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "github.com",
+    "*.github.com",
+    "*.githubusercontent.com",
+    "sh.rustup.rs",
+    "nodejs.org",
+    "*.nodejs.org",
+    "objects.githubusercontent.com",
+    "raw.githubusercontent.com",
+    "codeload.github.com",
+    "api.github.com"
+  ]
+}
