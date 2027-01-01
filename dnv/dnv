@@ -703,7 +703,7 @@ class ComposeBuilder:
             entry = _profile_compose_entry(DevEnvironmentConfig.PROFILES[ref_profile], ref_image, container_name)
             entry['build'] = {
                 'context': f'context/{ref_profile}',
-                'dockerfile_inline': _inline_dockerfile(ref_config),
+                'dockerfile': 'Dockerfile',
             }
         else:
             entry = {'image': service.image, 'container_name': container_name}
@@ -741,7 +741,7 @@ class ComposeBuilder:
         profile_entry = _profile_compose_entry(self.profile_data, image_name, self.container_name or self.profile)
         profile_entry['build'] = {
             'context': f'context/{self.profile}',
-            'dockerfile_inline': _inline_dockerfile(self.config),
+            'dockerfile': 'Dockerfile',
         }
         profile_entry['stdin_open'] = True
         profile_entry['tty'] = True
@@ -958,6 +958,9 @@ def stage_build_context(config: DevEnvironmentConfig) -> pathlib.Path:
         target = context_dir / item['destination']
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(pathlib.Path(item['source']).expanduser(), target)
+    # Write Dockerfile to context dir for podman compatibility (dockerfile_inline not supported)
+    dockerfile_path = context_dir / 'Dockerfile'
+    dockerfile_path.write_text(DockerfileBuilder(config).build())
     return context_dir
 
 
