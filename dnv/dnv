@@ -752,6 +752,9 @@ class ComposeBuilder:
         for name, service in self.services.items():
             compose['services'][name] = self._service_entry(name, service)
 
+        for entry in compose['services'].values():
+            entry['labels'] = {'devenv': 'true'}
+
         networks: set[str] = set()
         for entry in compose['services'].values():
             networks.update(entry.get('networks', []))
