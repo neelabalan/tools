@@ -54,6 +54,21 @@ class EgressFilter:
 
         return False
 
+    def http_connect(self, flow: mitmproxy.http.HTTPFlow) -> None:
+        self.request_count += 1
+        host = flow.request.host
+
+        if not self.is_allowed(host):
+            self.block_count += 1
+            mitmproxy.ctx.log.warn(f'BLOCKED CONNECT [{self.block_count}/{self.request_count}] {host}')
+            flow.response = mitmproxy.http.Response.make(
+                403,
+                b'Egress blocked by dnv policy\n',
+                {'Content-Type': 'text/plain'},
+            )
+        else:
+            mitmproxy.ctx.log.info(f'ALLOWED CONNECT [{self.request_count}] {host}')
+
     def request(self, flow: mitmproxy.http.HTTPFlow) -> None:
         self.request_count += 1
         host = flow.request.host
@@ -114,6 +129,8 @@ def run() -> None:
             args.listen_host,
             '--listen-port',
             str(args.listen_port),
+            '--set',
+            'ignore_hosts=^.*$',
             '-s',
             __file__,
         ]
