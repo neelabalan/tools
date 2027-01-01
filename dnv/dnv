@@ -3,6 +3,7 @@
 # requires-python = "==3.13.*"
 # dependencies = [
 #     "kdl-py==1.3.1",
+#     "pyyaml==6.0.3",
 # ]
 # ///
 
@@ -25,6 +26,7 @@ import time
 import typing
 
 import kdl
+import yaml
 
 CACHE_DIR = pathlib.Path.home() / '.cache' / 'dnv'
 CONTEXT_DIR = CACHE_DIR / 'context'
@@ -57,10 +59,6 @@ class ContainerEngine:
     @classmethod
     def engine(cls) -> str:
         return cls._detect()
-
-    @classmethod
-    def image_prune_cmd(cls) -> list[str]:
-        return [cls._detect(), 'image', 'prune', '-f']
 
 
 @dataclasses.dataclass
@@ -102,10 +100,49 @@ class DistroConfig:
         return ' '.join(filter(None, [cmd, *packages, self.install_flags]))
 
 
+@dataclasses.dataclass
+class Service:
+    image: str | None = None
+    profile: str | None = None
+    depends_on: list[str] = dataclasses.field(default_factory=list)
+    command: str | None = None
+    ports: list[str] = dataclasses.field(default_factory=list)
+    networks: list[str] = dataclasses.field(default_factory=list)
+    environment: list[str] = dataclasses.field(default_factory=list)
+    volumes: list[str] = dataclasses.field(default_factory=list)
+    cap_drop: list[str] = dataclasses.field(default_factory=list)
+    security_opt: list[str] = dataclasses.field(default_factory=list)
+    restart: str | None = None
+    working_dir: str | None = None
+    user: str | None = None
+
+
+@dataclasses.dataclass
+class Profile:
+    distro: str = ''
+    arch: str = ''
+    container_user: str = ''
+    command: str | None = None
+    packages: list[str] = dataclasses.field(default_factory=list)
+    ports: list[str] = dataclasses.field(default_factory=list)
+    networks: list[str] = dataclasses.field(default_factory=list)
+    environment: list[str] = dataclasses.field(default_factory=list)
+    volumes: list[str] = dataclasses.field(default_factory=list)
+    cap_drop: list[str] = dataclasses.field(default_factory=list)
+    security_opt: list[str] = dataclasses.field(default_factory=list)
+    devices: list[str] = dataclasses.field(default_factory=list)
+    extra_hosts: list[str] = dataclasses.field(default_factory=list)
+    network_mode: str | None = None
+    privileged: bool = False
+    restart: str | None = None
+    working_dir: str | None = None
+    services: dict[str, Service] = dataclasses.field(default_factory=dict)
+
+
 class Config(typing.NamedTuple):
     distros: dict[str, DistroConfig]
     tools: dict[str, ToolSpec]
-    profiles: dict[str, dict[str, typing.Any]]
+    profiles: dict[str, Profile]
 
 
 def _children(node: kdl.Node, name: str) -> list[kdl.Node]:
@@ -159,34 +196,46 @@ def _load_tool(node: kdl.Node) -> ToolSpec:
     )
 
 
-def _load_profile(node: kdl.Node) -> dict[str, typing.Any]:
-    profile: dict[str, typing.Any] = {}
-    for key, value in node.props.items():
-        profile['container_user' if key == 'user' else key] = value
+def _apply_node_field(target: typing.Any, child: kdl.Node, context: str) -> None:
+    hints = typing.get_type_hints(type(target))
+    if child.name not in hints:
+        raise ValueError(f'unknown {context} field: {child.name}')
+    annotation = hints[child.name]
+    origin = typing.get_origin(annotation)
+    if origin is list:
+        getattr(target, child.name).extend(child.args)
+    elif origin is dict:
+        raise ValueError(f'{context} field {child.name} cannot be set from a node')
+    elif annotation is bool:
+        setattr(target, child.name, True)
+    else:
+        setattr(target, child.name, child.args[0])
+
+
+def _load_service(node: kdl.Node) -> Service:
+    service = Service()
     for child in node.nodes:
-        match child.name:
-            case 'expose':
-                profile.setdefault('exposed_ports', []).extend(int(port) for port in child.args)
-            case 'volume':
-                profile.setdefault('volumes', []).append(dict(child.props))
-            case 'working-directory':
-                profile['working_directory'] = child.args[0]
-            case 'command':
-                profile['command'] = child.args[0]
-            case 'run_args':
-                # one line per group of extra engine args, space-separated:
-                #   run_args "--device /dev/kvm --privileged"
-                if child.props:
-                    raise ValueError('run_args takes string arguments, not props')
-                tokens: list[str] = []
-                for arg in child.args:
-                    tokens.extend(shlex.split(str(arg)))
-                if tokens:
-                    profile.setdefault('run_args', []).extend(tokens)
-            case 'packages':
-                profile.setdefault('packages', []).extend(child.args)
-            case _:
-                raise ValueError(f'unknown profile field: {child.name}')
+        _apply_node_field(service, child, 'service')
+    if service.image and service.profile:
+        raise ValueError(f"service '{node.args[0]}' cannot have both image and profile")
+    if not service.image and not service.profile:
+        raise ValueError(f"service '{node.args[0]}' requires either image or profile")
+    return service
+
+
+def _load_profile(node: kdl.Node) -> Profile:
+    profile = Profile(
+        distro=node.props.get('distro', ''),
+        arch=node.props.get('arch', ''),
+        container_user=node.props.get('user', ''),
+    )
+    for child in node.nodes:
+        if child.name == 'service':
+            if not child.args:
+                raise ValueError('service node requires a name')
+            profile.services[child.args[0]] = _load_service(child)
+        else:
+            _apply_node_field(profile, child, 'profile')
     return profile
 
 
@@ -270,16 +319,6 @@ def get_host_architecture() -> str:
     raise ValueError(f'unsupported host architecture: {machine}')
 
 
-def get_docker_platform_flag(profile_arch: str) -> list[str]:
-    host_arch = get_host_architecture()
-    if host_arch != profile_arch:
-        if profile_arch == 'x86_64':
-            return ['--platform', 'linux/amd64']
-        elif profile_arch == 'aarch64':
-            return ['--platform', 'linux/arm64']
-    return []
-
-
 class DockerfileTemplate(string.Template):
     delimiter = '<$>'
 
@@ -290,7 +329,7 @@ _CONFIG_DIR = pathlib.Path.home() / '.config'
 class DevEnvironmentConfig:
     DISTROS: dict[str, DistroConfig] = {}
     TOOLS: dict[str, ToolSpec] = {}
-    PROFILES: dict[str, dict[str, typing.Any]] = {}
+    PROFILES: dict[str, Profile] = {}
 
     @classmethod
     def load(cls, path: pathlib.Path) -> None:
@@ -301,20 +340,19 @@ class DevEnvironmentConfig:
 
     @classmethod
     def from_profile(cls, profile: str) -> 'DevEnvironmentConfig':
-        profile_data = cls.PROFILES.get(profile)
-        if not profile_data:
+        profile_obj = cls.PROFILES.get(profile)
+        if not profile_obj:
             available = list(cls.PROFILES.keys())
             raise ValueError(f"profile '{profile}' not found. available profiles: {available}")
 
-        required = {'distro': 'distro', 'arch': 'arch', 'container_user': 'user'}
-        missing = [prop for key, prop in required.items() if key not in profile_data]
+        missing = [name for name, value in (('distro', profile_obj.distro), ('arch', profile_obj.arch), ('user', profile_obj.container_user)) if not value]
         if missing:
             raise ValueError(f"profile '{profile}' is missing: {', '.join(missing)}")
 
         return cls(
-            distro=profile_data['distro'],
-            arch=profile_data['arch'],
-            username=profile_data['container_user'],
+            distro=profile_obj.distro,
+            arch=profile_obj.arch,
+            username=profile_obj.container_user,
             profile=profile,
         )
 
@@ -333,10 +371,10 @@ class DevEnvironmentConfig:
         self._setup_distro_config()
         self.conf = self._generate_conf()
 
-    def get_profile_data(self) -> dict[str, typing.Any]:
+    def get_profile_data(self) -> Profile | None:
         if self.profile and self.profile in self.PROFILES:
             return self.PROFILES[self.profile]
-        return {}
+        return None
 
     def _setup_distro_config(self) -> None:
         if self.distro not in self.DISTROS:
@@ -362,8 +400,7 @@ class DevEnvironmentConfig:
         }
 
         if self.profile and self.profile in self.PROFILES:
-            profile_data = self.PROFILES[self.profile]
-            packages_to_include = profile_data.get('packages', [])
+            packages_to_include = self.PROFILES[self.profile].packages
             resolved_order = resolve_dependencies(all_tools, packages_to_include)
             return {name: all_tools[name] for name in resolved_order}
 
@@ -547,8 +584,8 @@ class DockerfileBuilder:
     def _setup_docker_template(self) -> DockerfileTemplate:
         base_template = DockerfileTemplate(textwrap.dedent(self.DOCKERFILE_BASE_TEMPLATE).strip())
         cfg = self.config.current_distro_config
-        profile_data = self.config.get_profile_data()
-        command = profile_data.get('command', 'bash')
+        profile = self.config.get_profile_data()
+        command = (profile.command if profile else None) or 'bash'
 
         return DockerfileTemplate(
             base_template.safe_substitute(
@@ -594,150 +631,159 @@ class DockerfileBuilder:
         return dockerfile
 
 
+def network_exists(name: str) -> bool:
+    result = subprocess.run(
+        ContainerEngine.cmd('network', 'inspect', name),
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode == 0
+
+
+def _expand_volume_source(source: str) -> str:
+    if source.startswith('~') or source.startswith('/'):
+        return str(pathlib.Path(source).expanduser())
+    return source
+
+
+def _expand_volume_mount(vol: str) -> str:
+    parts = vol.split(':', 1)
+    parts[0] = _expand_volume_source(parts[0])
+    return ':'.join(parts)
+
+
+_PROFILE_NON_COMPOSE_FIELDS = frozenset({'distro', 'arch', 'container_user', 'command', 'packages', 'services'})
+_SERVICE_SOURCE_FIELDS = frozenset({'image', 'profile'})
+
+
+def _profile_compose_entry(profile: Profile, image: str, container_name: str | None = None) -> dict[str, typing.Any]:
+    entry: dict[str, typing.Any] = {'image': image}
+    if container_name:
+        entry['container_name'] = container_name
+
+    for field in dataclasses.fields(profile):
+        if field.name in _PROFILE_NON_COMPOSE_FIELDS:
+            continue
+        value = getattr(profile, field.name)
+        if not value:
+            continue
+        if field.name == 'volumes':
+            value = [_expand_volume_mount(v) for v in value]
+        entry[field.name] = value
+
+    return entry
+
+
+def _inline_dockerfile(config: DevEnvironmentConfig) -> str:
+    return DockerfileBuilder(config).build().replace('$', '$$')
+
+
+def get_image_tag(config: DevEnvironmentConfig) -> str:
+    return f'dnv-{config.profile}-{config.distro}-{config.host_arch}:latest'
+
+
+class ComposeBuilder:
+    def __init__(self, config: DevEnvironmentConfig, container_name: str | None = None):
+        self.config = config
+        self.profile = config.profile
+        self.profile_data = config.get_profile_data()
+        self.services: dict[str, Service] = self.profile_data.services
+        self.container_name = container_name
+
+    def _service_entry(self, name: str, service: Service) -> dict[str, typing.Any]:
+        container_name = f'{self.profile}-{name}'
+
+        if service.profile:
+            ref_profile = service.profile
+            if ref_profile not in DevEnvironmentConfig.PROFILES:
+                available = list(DevEnvironmentConfig.PROFILES.keys())
+                raise ValueError(f"service '{name}' references unknown profile '{ref_profile}'. available: {available}")
+            ref_config = DevEnvironmentConfig.from_profile(ref_profile)
+            ref_image = get_image_tag(ref_config)
+            entry = _profile_compose_entry(DevEnvironmentConfig.PROFILES[ref_profile], ref_image, container_name)
+            entry['build'] = {
+                'context': f'context/{ref_profile}',
+                'dockerfile': 'Dockerfile',
+            }
+        else:
+            entry = {'image': service.image, 'container_name': container_name}
+
+        for field in dataclasses.fields(service):
+            if field.name in _SERVICE_SOURCE_FIELDS:
+                continue
+            value = getattr(service, field.name)
+            if not value:
+                continue
+            if field.name == 'volumes':
+                value = [self._expand_service_volume(v) for v in value]
+            entry[field.name] = value
+
+        return entry
+
+    @staticmethod
+    def _expand_service_volume(vol: str) -> str:
+        parts = vol.split(':', 1)
+        parts[0] = _expand_volume_source(parts[0])
+        return ':'.join(parts)
+
+    def build(self) -> dict[str, typing.Any]:
+        for name, service in self.services.items():
+            for dep in service.depends_on:
+                if dep not in self.services:
+                    raise ValueError(
+                        f"service '{name}' in profile '{self.profile}' has depends_on '{dep}', "
+                        f"which is not a service node in this profile"
+                    )
+
+        compose: dict[str, typing.Any] = {'services': {}}
+
+        image_name = get_image_tag(self.config)
+        profile_entry = _profile_compose_entry(self.profile_data, image_name, self.container_name or self.profile)
+        profile_entry['build'] = {
+            'context': f'context/{self.profile}',
+            'dockerfile': 'Dockerfile',
+        }
+        profile_entry['stdin_open'] = True
+        profile_entry['tty'] = True
+        if self.services:
+            profile_entry['depends_on'] = list(self.services.keys())
+        compose['services'][self.profile] = profile_entry
+
+        for name, service in self.services.items():
+            compose['services'][name] = self._service_entry(name, service)
+
+        for entry in compose['services'].values():
+            entry['labels'] = {'devenv': 'true'}
+
+        networks: set[str] = set()
+        for entry in compose['services'].values():
+            networks.update(entry.get('networks', []))
+        if networks:
+            compose['networks'] = {}
+            for net in sorted(networks):
+                if network_exists(net):
+                    compose['networks'][net] = {'external': True}
+                else:
+                    compose['networks'][net] = {'name': net}
+
+        return compose
+
+    def save(self, path: pathlib.Path) -> pathlib.Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(yaml.safe_dump(self.build(), sort_keys=False))
+        return path
+
+
 class ArtifactRepository:
     def __init__(self, output_dir: pathlib.Path = CACHE_DIR):
         self.output_dir = output_dir
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.logs_dir = self.output_dir / 'logs'
-        self.logs_dir.mkdir(parents=True, exist_ok=True)
-        self.main_log_file = self.logs_dir / 'dnv.log'
-        if not self.main_log_file.exists():
-            try:
-                self.main_log_file.touch()
-            except Exception as e:
-                logger.debug(f'could not create main log file: {e}')
 
     def save_artifact(self, content: str, filename: str) -> pathlib.Path:
         filepath = self.output_dir / filename
         filepath.parent.mkdir(parents=True, exist_ok=True)
         filepath.write_text(content)
         return filepath
-
-    def save_logs(self, log_content: str, log_name: str | None = None) -> pathlib.Path:
-        # always append to unified log file
-        section = log_name or 'section'
-        try:
-            with self.main_log_file.open('a', encoding='utf-8') as fh:
-                fh.write('\n' + ('-' * 60) + f'\n[{section.upper()}] {datetime.datetime.now().isoformat()}\n')
-                fh.write(log_content.rstrip() + '\n')
-        except Exception as e:
-            logger.error(f'failed writing logs: {e}')
-        return self.main_log_file
-
-
-class ImageBuilder:
-    def __init__(
-        self,
-        name: str,
-        dockerfile_path: pathlib.Path,
-        arch: str | None = None,
-        copies: list[dict[str, str]] | None = None,
-    ) -> None:
-        self.name = name
-        self.dockerfile_path = dockerfile_path
-        self.arch = arch
-        self.copies = copies or []
-        self.engine: str | None = None
-
-    @staticmethod
-    def get_image_tag(config: DevEnvironmentConfig) -> str:
-        return f'dnv-{config.profile}-{config.distro}-{config.host_arch}:latest'
-
-    def _image_exists(self, image_name: str) -> bool:
-        return bool(
-            subprocess.run(
-                ContainerEngine.cmd('images', '-q', image_name), capture_output=True, text=True
-            ).stdout.strip()
-        )
-
-    def is_built(self) -> bool:
-        return self._image_exists(self.name)
-
-    def _stage_context(self) -> None:
-        # WARNING: files listed in `copy` (e.g. ssh keys) are baked into the image layers.
-        # They are staged in CONTEXT_DIR only for the duration of the build and removed after.
-        CONTEXT_DIR.mkdir(parents=True, exist_ok=True)
-        for item in self.copies:
-            target = CONTEXT_DIR / item['destination']
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(pathlib.Path(item['source']).expanduser(), target)
-
-    def build(self) -> bool:
-        shutil.rmtree(CONTEXT_DIR, ignore_errors=True)
-        try:
-            self._stage_context()
-        except OSError as e:
-            logger.error(f'failed to stage copy sources: {e}')
-            shutil.rmtree(CONTEXT_DIR, ignore_errors=True)
-            return False
-        try:
-            return self._run_build()
-        finally:
-            shutil.rmtree(CONTEXT_DIR, ignore_errors=True)
-
-    def _run_build(self) -> bool:
-        logger.info(f'building image: {self.name}')
-
-        self.engine = ContainerEngine.engine()
-        build_cmd = ContainerEngine.cmd('build')
-        # Podman defaults to OCI, which cannot preserve the Dockerfile SHELL
-        # instruction used by the generated Dockerfile. Use Docker format by
-        # default.
-        if self.engine == 'podman':
-            build_cmd.extend(['--format', 'docker'])
-        build_cmd.extend(['-t', self.name, '-f', str(self.dockerfile_path)])
-
-        if self.arch:
-            build_cmd.extend(get_docker_platform_flag(self.arch))
-
-        if logger.isEnabledFor(logging.DEBUG):
-            build_cmd.append('--progress=plain')
-
-        build_cmd.append(str(CONTEXT_DIR))
-        logger.debug(f'running: {" ".join(build_cmd)}')
-
-        artifact_repo = ArtifactRepository()
-
-        stdout_output: str
-        stderr_output: str
-        returncode: int
-
-        if logger.isEnabledFor(logging.DEBUG):
-            logger.info(f'Debug mode: showing verbose {ContainerEngine.engine()} build output...')
-            debug_result = subprocess.run(build_cmd, cwd=str(CONTEXT_DIR))
-            returncode = debug_result.returncode
-            stdout_output = stderr_output = 'Live output shown above'
-        else:
-            text_result = subprocess.run(build_cmd, capture_output=True, text=True, cwd=str(CONTEXT_DIR))
-            returncode = text_result.returncode
-            stdout_output = text_result.stdout
-            stderr_output = text_result.stderr
-
-        log_content = (
-            f'Command: {" ".join(build_cmd)}\n'
-            f'Return code: {returncode}\n'
-            f'STDOUT:\n{stdout_output}\n'
-            f'STDERR:\n{stderr_output}\n'
-        )
-        artifact_repo.save_logs(log_content, log_name='container-build')
-
-        if returncode != 0:
-            logger.error(f'failed to build image {self.name}: {stderr_output.strip()}')
-            return False
-        logger.info(f'successfully built image: {self.name}')
-
-        self._cleanup_dangling_images()
-        return True
-
-    def _cleanup_dangling_images(self) -> None:
-        try:
-            logger.debug('cleaning up dangling images...')
-            result = subprocess.run(ContainerEngine.image_prune_cmd(), capture_output=True, text=True)
-            if result.returncode == 0 and result.stdout.strip():
-                logger.info('cleaned up dangling images')
-                logger.debug(f'cleanup output: {result.stdout.strip()}')
-        except Exception as e:
-            logger.debug(f'failed to clean up dangling images: {e}')
 
 
 class DevContainerManager:
@@ -751,38 +797,6 @@ class DevContainerManager:
             text=True,
         )
         return result.returncode == 0 and result.stdout.strip() == 'true'
-
-    @staticmethod
-    def start(image_name: str, name: str | None, docker_config: dict[str, typing.Any], arch: str | None = None) -> None:
-        cmd = ContainerEngine.cmd('run', '-it', '--label', 'devenv=true')
-
-        # Add platform flag if cross-platform run is needed
-        if arch:
-            cmd.extend(get_docker_platform_flag(arch))
-
-        if name:
-            cmd.extend(['--name', name, '--label', f'devenv.container={name}'])
-
-        for port in docker_config.get('exposed_ports', []):
-            cmd.extend(['-p', f'{port}:{port}'])
-
-        for volume in docker_config.get('volumes', []):
-            source = pathlib.Path(volume['source']).expanduser().resolve()
-            target = volume['target']
-            mode = volume.get('mode', 'rw')
-            cmd.extend(['-v', f'{source}:{target}:{mode}'])
-
-        # extra engine args declared by the profile, passed through verbatim
-        for arg in docker_config.get('run_args', []):
-            cmd.append(arg)
-
-        cmd.append(image_name)
-        # Command is now set in Dockerfile CMD, no need to pass at runtime
-        logger.info(f'starting container: {" ".join(cmd)}')
-
-        # replace the current python process with container engine - this exits Python
-        # and drops directly into the interactive container
-        os.execvp(ContainerEngine.engine(), cmd)
 
     @staticmethod
     def stop(container_id: str) -> bool:
@@ -883,9 +897,71 @@ class DevContainerManager:
             logger.error(f'error listing deployments: {result.stderr.strip()}')
 
 
-def get_dockerfile_name(config: DevEnvironmentConfig) -> pathlib.Path:
+class ComposeManager:
+    @staticmethod
+    def project_name(profile: str) -> str:
+        return f'dnv-{profile}'
+
+    @staticmethod
+    def compose_cmd(compose_file: pathlib.Path, project: str) -> list[str]:
+        return [*ContainerEngine.cmd('compose'), '-f', str(compose_file), '-p', project]
+
+    @staticmethod
+    def up(compose_file: pathlib.Path, project: str, rebuild: bool = False) -> bool:
+        cmd = ComposeManager.compose_cmd(compose_file, project) + ['up', '-d']
+        if rebuild:
+            cmd.append('--build')
+        logger.info(f'running: {" ".join(cmd)}')
+        result = subprocess.run(cmd)
+        return result.returncode == 0
+
+    @staticmethod
+    def build(compose_file: pathlib.Path, project: str, no_cache: bool = False) -> bool:
+        cmd = ComposeManager.compose_cmd(compose_file, project) + ['build']
+        if no_cache:
+            cmd.append('--no-cache')
+        logger.info(f'running: {" ".join(cmd)}')
+        result = subprocess.run(cmd)
+        return result.returncode == 0
+
+    @staticmethod
+    def down(compose_file: pathlib.Path, project: str) -> bool:
+        cmd = ComposeManager.compose_cmd(compose_file, project) + ['down']
+        logger.info(f'running: {" ".join(cmd)}')
+        result = subprocess.run(cmd)
+        return result.returncode == 0
+
+
+def wait_for_container(container_name: str, timeout: float = 30.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if DevContainerManager.is_running(container_name):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def get_compose_file_name(config: DevEnvironmentConfig) -> pathlib.Path:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    return CACHE_DIR / f'Dockerfile.{config.profile}.{config.distro}.{config.host_arch}'
+    return CACHE_DIR / f'compose.{config.profile}.yaml'
+
+
+def get_build_context_dir(config: DevEnvironmentConfig) -> pathlib.Path:
+    return CONTEXT_DIR / config.profile
+
+
+def stage_build_context(config: DevEnvironmentConfig) -> pathlib.Path:
+    context_dir = get_build_context_dir(config)
+    shutil.rmtree(context_dir, ignore_errors=True)
+    context_dir.mkdir(parents=True, exist_ok=True)
+    for item in config.copies():
+        target = context_dir / item['destination']
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(pathlib.Path(item['source']).expanduser(), target)
+    # Write Dockerfile to context dir for podman compatibility (dockerfile_inline not supported)
+    dockerfile_path = context_dir / 'Dockerfile'
+    dockerfile_path.write_text(DockerfileBuilder(config).build())
+    return context_dir
 
 
 class CommandHandler:
@@ -900,34 +976,31 @@ class CommandHandler:
             sys.exit(1)
 
         config = DevEnvironmentConfig.from_profile(self.args.profile)
-        dockerfile_path = get_dockerfile_name(config)
+        self._spin_compose(config)
 
-        image_name = ImageBuilder.get_image_tag(config)
-        image_builder = ImageBuilder(
-            image_name,
-            dockerfile_path,
-            config.host_arch,
-            copies=config.copies(),
-        )
+    def _prepare_compose(self, config: DevEnvironmentConfig, container_name: str | None = None) -> tuple[pathlib.Path, str]:
+        stage_build_context(config)
+        for service in config.get_profile_data().services.values():
+            if service.profile:
+                stage_build_context(DevEnvironmentConfig.from_profile(service.profile))
 
-        if self.args.rebuild:
-            logger.info(f'rebuilding image: {image_name}...')
-            self.artifact_repo.save_artifact(DockerfileBuilder(config).build(), dockerfile_path.name)
-            if not image_builder.build():
-                logger.error('failed to build image')
-                sys.exit(1)
-        elif not image_builder.is_built():
-            logger.info(f'image {image_name} not found, building...')
-            self.artifact_repo.save_artifact(DockerfileBuilder(config).build(), dockerfile_path.name)
-            if not image_builder.build():
-                logger.error('failed to build image')
-                sys.exit(1)
-        else:
-            logger.info(f'using existing image: {image_name}')
+        compose_file = get_compose_file_name(config)
+        ComposeBuilder(config, container_name).save(compose_file)
+        logger.info(f'compose file written to: {compose_file}')
+        return compose_file, ComposeManager.project_name(config.profile)
 
-        # This call will replace the current Python process with the Docker command
-        # and never return - the user will be dropped directly into the container
-        DevContainerManager.start(image_name, self.args.name, config.get_profile_data(), config.host_arch)
+    def _spin_compose(self, config: DevEnvironmentConfig) -> None:
+        compose_file, project = self._prepare_compose(config, self.args.name)
+        if not ComposeManager.up(compose_file, project, rebuild=self.args.rebuild):
+            logger.error('failed to start compose services')
+            sys.exit(1)
+
+        container_name = self.args.name or config.profile
+        if not wait_for_container(container_name):
+            logger.error(f"container '{container_name}' did not start in time")
+            sys.exit(1)
+
+        DevContainerManager.exec_shell(container_name, '/bin/bash')
 
     def handle_build(self) -> None:
         if self.args.profile not in DevEnvironmentConfig.PROFILES:
@@ -936,20 +1009,11 @@ class CommandHandler:
             sys.exit(1)
 
         config = DevEnvironmentConfig.from_profile(self.args.profile)
-        dockerfile_path = get_dockerfile_name(config)
-        self.artifact_repo.save_artifact(DockerfileBuilder(config).build(), str(dockerfile_path))
-
-        image_name = ImageBuilder.get_image_tag(config)
-        image_builder = ImageBuilder(
-            image_name,
-            dockerfile_path,
-            config.host_arch,
-            copies=config.copies(),
-        )
-        if not image_builder.build():
+        compose_file, project = self._prepare_compose(config)
+        if not ComposeManager.build(compose_file, project):
             logger.error('failed to build image')
             sys.exit(1)
-        logger.info(f"image '{image_name}' built successfully")
+        logger.info(f"image '{get_image_tag(config)}' built successfully")
 
     def handle_craft(self) -> None:
         if self.args.profile not in DevEnvironmentConfig.PROFILES:
@@ -1015,6 +1079,24 @@ class CommandHandler:
 
         DevContainerManager.exec_shell(container_name, self.args.shell)
 
+    def handle_fold(self) -> None:
+        if self.args.profile not in DevEnvironmentConfig.PROFILES:
+            available = list(DevEnvironmentConfig.PROFILES.keys())
+            logger.error(f"profile '{self.args.profile}' not found. Available: {available}")
+            sys.exit(1)
+
+        config = DevEnvironmentConfig.from_profile(self.args.profile)
+        compose_file = get_compose_file_name(config)
+        if not compose_file.exists():
+            logger.error(f'no compose file found for profile {config.profile}; run `spin` first')
+            sys.exit(1)
+
+        project = ComposeManager.project_name(config.profile)
+        if not ComposeManager.down(compose_file, project):
+            logger.error('failed to tear down compose services')
+            sys.exit(1)
+        logger.info(f'tore down compose services for profile {config.profile}')
+
     def handle(self) -> None:
         match self.args.command:
             case 'install':
@@ -1031,6 +1113,8 @@ class CommandHandler:
                 self.handle_rm()
             case 'shell':
                 self.handle_shell()
+            case 'fold':
+                self.handle_fold()
             case _:
                 print('command not supported')
 
@@ -1047,18 +1131,21 @@ Commands:
   ls        List all devenv containers (running and stopped)
   rm        Remove one or more devenv containers
   shell     Open a shell in an existing container
+  fold      Tear down the compose services started by spin for a profile
 
 Examples:
   %(prog)s install eza                                Install packages on this host
   %(prog)s install --dry-run eza                      Preview packages and commands
   %(prog)s spin --profile python-minimal           Start minimal Python environment
   %(prog)s spin --profile workstation --name dev   Start with custom container name
+  %(prog)s spin --profile agent-sandbox             Start a profile that has service nodes
   %(prog)s build --profile workstation             Build image without starting
   %(prog)s craft --profile workstation             Generate Dockerfile only
   %(prog)s ls                                      List all devenv containers
   %(prog)s shell mycontainer                       Shell into existing container
   %(prog)s rm mycontainer                          Remove a container
   %(prog)s rm container1 container2 --volumes      Remove containers and volumes
+  %(prog)s fold --profile agent-sandbox            Tear down compose services for a profile
 
 Use --config to point at a different config file (default: ~/.config/dnv.kdl)
 
@@ -1084,7 +1171,7 @@ Environment:
         help='profile name to use',
     )
     spin_parser.add_argument('--name', help='container name')
-    spin_parser.add_argument('--rebuild', action='store_true', help='force rebuild the image from a fresh Dockerfile')
+    spin_parser.add_argument('--rebuild', action='store_true', help='force rebuild the image')
 
     # build command args
     build_parser = subparsers.add_parser('build', help='build development environment')
@@ -1120,6 +1207,14 @@ Environment:
     shell_parser.add_argument('name', help='container name')
     shell_parser.add_argument('--shell', default='/bin/bash', help='shell to use')
 
+    # fold command args
+    fold_parser = subparsers.add_parser('fold', help='tear down compose services for a profile')
+    fold_parser.add_argument(
+        '--profile',
+        required=True,
+        help='profile name whose compose services should be torn down',
+    )
+
     args = parser.parse_args()
 
     if not args.config.is_file():
@@ -1132,18 +1227,19 @@ Environment:
     if args.command is None:
         parser.print_help()
         print('\navailable profiles:')
-        for profile_name, profile_data in DevEnvironmentConfig.PROFILES.items():
+        for profile_name, profile in DevEnvironmentConfig.PROFILES.items():
             print(f'- {profile_name}:')
-            if 'distro' in profile_data:
-                distro = profile_data['distro']
+            if profile.distro:
+                distro = profile.distro
                 if distro in DevEnvironmentConfig.DISTROS:
                     base_image = DevEnvironmentConfig.DISTROS[distro].base_image
                     print(f'  distro: {distro} ({base_image})')
                 else:
                     print(f'  distro: {distro} (invalid)')
-            if 'packages' in profile_data:
-                packages = profile_data['packages']
-                print(f'  packages: {", ".join(packages)}')
+            if profile.packages:
+                print(f'  packages: {", ".join(profile.packages)}')
+            if profile.services:
+                print(f'  services: {", ".join(profile.services.keys())}')
             print()
         return
 
