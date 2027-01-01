@@ -10,7 +10,7 @@ import subprocess
 import sys
 import typing
 
-CONFIG_PATH = pathlib.Path.home() / '.dotfiles' / '.pynb.json'
+CONFIG_PATH = pathlib.Path.home() / '.config' / 'pynb.json'
 
 DEFAULT_CONFIG = {
     'profiles': {
@@ -224,7 +224,7 @@ Commands:
   open      Open an existing notebook project in VS Code
 
 Profiles:
-  Profiles are defined in ~/.dotfiles/.pynb.json and specify:
+  Profiles are defined in ~/.config/pynb.json and specify:
   - directory: Base directory for notebook projects
   - python_version: Python version to use (e.g., 3.13)
   - dependencies: List of packages to install (pandas, numpy, etc.)
@@ -244,7 +244,7 @@ Examples:
   %(prog)s open --profile ml experiment-01         Open project from 'ml' profile
 
 Configuration:
-  Config file: ~/.dotfiles/.pynb.json
+  Config file: ~/.config/pynb.json
         """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
