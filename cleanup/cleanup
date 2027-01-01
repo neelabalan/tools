@@ -325,7 +325,7 @@ def setup_logging() -> None:
     logger.addHandler(console_handler)
 
     if debug_enabled:
-        log_dir = pathlib.Path.home() / '.dotfiles' / '.logs' / 'cleanup'
+        log_dir = pathlib.Path.home() / '.cache' / 'cleanup'
         log_dir.mkdir(parents=True, exist_ok=True)
         log_file = log_dir / f'cleanup_{datetime.datetime.now().strftime("%Y%m%d_%H%M%S")}.log'
         file_handler = logging.FileHandler(log_file, encoding='utf-8')
@@ -400,7 +400,7 @@ Examples:
   %(prog)s -c brew,npm                             Clean Homebrew and npm caches
 
 Environment:
-  DEBUG=1    Enable debug logging with file output to ~/.dotfiles/.logs/cleanup/
+  DEBUG=1    Enable debug logging with file output to ~/.cache/cleanup/
         """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

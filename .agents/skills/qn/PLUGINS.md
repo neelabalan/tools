@@ -91,7 +91,7 @@ metadata block at the top of the file:
 
 ```python
 # /// script
-# requires-python = ">=3.11"
+# requires-python = "==3.13.*"
 # dependencies = ["rich"]
 # ///
 ```
