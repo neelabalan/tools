@@ -1,12 +1,12 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = "==3.13.*"
 # ///
 #
 
 # core: notes lifecycle, config and plugin loading only. stdlib-only, not thirdy-party deps.
 # self-contained on purpose: utils are duplicated between qn and plugins/_utils.py so qn stays
-# a single script runnable anywhere with python >= 3.11. keep both copies in sync manually.
+# a single script runnable anywhere with python 3.13. keep both copies in sync manually.
 import argparse
 import datetime
 import importlib.util
@@ -305,7 +305,7 @@ def main() -> None:
 
 
 if __name__ == '__main__':
-    if sys.version_info < (3, 11):
-        print('error: this script requires Python 3.11 or later')
+    if sys.version_info < (3, 13):
+        print('error: this script requires Python 3.13 or later')
         sys.exit(EXIT_ERROR)
     main()
