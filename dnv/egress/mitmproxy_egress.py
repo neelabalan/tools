@@ -114,8 +114,6 @@ def run() -> None:
             args.listen_host,
             '--listen-port',
             str(args.listen_port),
-            '--set',
-            'block_tls=true',
             '-s',
             __file__,
         ]
